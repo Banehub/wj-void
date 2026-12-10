@@ -10,14 +10,16 @@ pub const PROTOCOL_VERSION: u16 = 1;
 /// idle timeout for WebSocket connections through the proxy.
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 25;
 
-pub fn check_version(v: u16) -> Result<(), ServerMessage> {
+// Compile-time pin: heartbeats must stay under Cloudflare's idle timeout.
+const _: () = assert!(HEARTBEAT_INTERVAL_SECS < 100);
+
+pub fn check_version(v: u16) -> Result<(), String> {
     if v == PROTOCOL_VERSION {
         Ok(())
     } else {
-        Err(ServerMessage::Error {
-            code: "PROTOCOL_VERSION".into(),
-            message: format!("protocol version {v}, expected {PROTOCOL_VERSION}"),
-        })
+        Err(format!(
+            "PROTOCOL_VERSION: protocol version {v}, expected {PROTOCOL_VERSION}"
+        ))
     }
 }
 
@@ -48,10 +50,7 @@ fn extract<T: serde::de::DeserializeOwned>(raw: &str) -> Result<(u16, T), String
         Some(v) if v <= u16::MAX as u64 => v as u16,
         _ => return Err("missing or invalid protocol version field 'v'".into()),
     };
-    check_version(v).map_err(|err| match err {
-        ServerMessage::Error { code, message } => format!("{code}: {message}"),
-        other => format!("{other:?}"),
-    })?;
+    check_version(v)?;
     let msg: T =
         serde_json::from_value(value).map_err(|e| format!("unrecognized message: {e}"))?;
     Ok((v, msg))
@@ -91,11 +90,10 @@ mod tests {
 
     #[test]
     fn version_mismatch_is_rejected_with_protocol_version_code() {
-        let err = check_version(2).unwrap_err();
-        match err {
-            ServerMessage::Error { code, .. } => assert_eq!(code, "PROTOCOL_VERSION"),
-            other => panic!("expected Error, got {other:?}"),
-        }
+        assert!(check_version(2)
+            .unwrap_err()
+            .contains("PROTOCOL_VERSION"));
+        assert!(check_version(PROTOCOL_VERSION).is_ok());
         let parsed = parse_client(r#"{"v":999,"type":"ping"}"#);
         assert!(
             parsed.unwrap_err().contains("PROTOCOL_VERSION"),
@@ -110,8 +108,4 @@ mod tests {
         assert!(parse_client(r#"{"type":"ping"}"#).is_err()); // missing v
     }
 
-    #[test]
-    fn heartbeat_stays_under_cloudflare_idle_timeout() {
-        assert!(HEARTBEAT_INTERVAL_SECS < 100);
-    }
 }

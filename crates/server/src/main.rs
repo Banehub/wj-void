@@ -3,6 +3,7 @@ mod config;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -28,6 +29,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         None => None,
     };
+
+    if let Some(pool) = &pool {
+        sqlx::migrate!("./migrations").run(pool).await?;
+        tracing::info!("database migrations applied");
+    }
 
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     axum::serve(listener, app::build_router(app::AppState { config, pool })).await?;
