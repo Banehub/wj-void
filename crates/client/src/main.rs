@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use futures_util::StreamExt;
 use iced::widget::operation;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column, Id};
-use iced::{event::listen, window, Background, Length, Size, Subscription, Task};
+use iced::{event::listen, window, Background, Border, Length, Shadow, Size, Subscription, Task};
 use shared::ServerMessage;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -195,21 +195,27 @@ fn dispatch_effect(effect: Effect) {
     }
 }
 
-fn view(state: &Void) -> Column<'_, Message> {
+fn view(state: &Void) -> iced::widget::Container<'_, Message> {
     let body: Column<Message> = match &state.app.screen {
         Screen::Login(m) => login_view(m),
         Screen::Main(m) => main_view(m),
     };
     let status = match &state.app.status {
-        Some(s) => text(s.clone()).size(12),
+        Some(s) => text(s.clone()).size(12).color(theme::MUTED),
         None => text("").size(12),
     };
     let banner = state.app.update.as_ref().map(update_banner);
-    let mut col = column![].spacing(theme::GAP / 2.0).height(Length::Fill);
+    let mut col = column![].spacing(theme::GAP / 2.0);
     if let Some(banner) = banner {
         col = col.push(banner);
     }
-    col.push(body).push(status)
+    col = col.push(body).push(status);
+    // The abyss field: every screen sits on the near-black background, so no
+    // widget ever shows through to iced's default light window fill.
+    container(col)
+        .style(panel_style(theme::BACKGROUND))
+        .width(Length::Fill)
+        .height(Length::Fill)
 }
 
 /// "Update ready" strip shown whenever the server reports a newer client.
@@ -233,36 +239,113 @@ fn update_banner(info: &app::UpdateInfo) -> iced::widget::Container<'_, Message>
 }
 
 fn login_view(m: &app::LoginModel) -> Column<'_, Message> {
+    let wordmark = text("THE VOID")
+        .font_maybe(theme::display_font())
+        .color(theme::ACCENT_BRIGHT)
+        .size(42);
+
+    let username = text_input("username", &m.username)
+        .on_input(|v| Message::Net(Msg::UsernameChanged(v)))
+        .style(pill_input_style)
+        .padding(theme::GAP);
+
+    let password = text_input("password", &m.password)
+        .secure(true)
+        .on_input(|v| Message::Net(Msg::PasswordChanged(v)))
+        .on_submit(Message::Net(Msg::SubmitLogin))
+        .style(pill_input_style)
+        .padding(theme::GAP);
+
+    let actions = row![
+        button(text("Log in").color(theme::TEXT).size(15))
+            .on_press(Message::Net(Msg::SubmitLogin))
+            .style(primary_pill_style)
+            .padding(theme::GAP),
+        button(text("Create account").color(theme::MUTED).size(15))
+            .on_press(Message::Net(Msg::SubmitRegister))
+            .style(ghost_pill_style)
+            .padding(theme::GAP),
+    ]
+    .spacing(theme::GAP);
+
     let form = column![
-        text("The Void").size(36),
-        text("Sign in to continue").size(14),
-        text_input("username", &m.username)
-            .on_input(|v| Message::Net(Msg::UsernameChanged(v)))
-            .padding(theme::GAP),
-        text_input("password", &m.password)
-            .secure(true)
-            .on_input(|v| Message::Net(Msg::PasswordChanged(v)))
-            .on_submit(Message::Net(Msg::SubmitLogin))
-            .padding(theme::GAP),
-        row![
-            button("Log in")
-                .on_press(Message::Net(Msg::SubmitLogin))
-                .padding(theme::GAP),
-            button("Create account")
-                .on_press(Message::Net(Msg::SubmitRegister))
-                .padding(theme::GAP),
-        ]
-        .spacing(theme::GAP),
+        wordmark,
+        text("Sign in to continue").color(theme::MUTED).size(14),
+        username,
+        password,
+        actions,
     ]
     .spacing(theme::GAP * 2.0)
     .width(Length::Fixed(380.0));
 
     // Centered both ways; `horizontal_space`/`vertical_space` don't exist in
-    // iced 0.14, so the container does the centering instead.
+    // iced 0.14, so the container does the centering instead. The login hero
+    // sprite slots in above the wordmark once Task 1's PNGs land.
     column![container(form)
         .center_x(Length::Fill)
         .center_y(Length::Fill)]
     .height(Length::Fill)
+}
+
+/// Pill text input: SURFACE fill with a DIM border that brightens to
+/// ACCENT_BRIGHT (and thickens) while focused — the focus-glow feedback.
+fn pill_input_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    text_input::Style {
+        background: Background::Color(theme::SURFACE),
+        border: Border {
+            radius: 999.0.into(),
+            width: if focused { 2.0 } else { 1.0 },
+            color: if focused {
+                theme::ACCENT_BRIGHT
+            } else {
+                theme::DIM
+            },
+        },
+        icon: theme::MUTED,
+        placeholder: theme::DIM,
+        value: theme::TEXT,
+        selection: theme::ACCENT,
+    }
+}
+
+/// Primary pill button ("Log in"): SURFACE at rest, translucent violet on
+/// hover/press, primary text color throughout.
+fn primary_pill_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+    pill_button_style(status, theme::TEXT, false)
+}
+
+/// Ghost pill button ("Create account"): same hover tint as the primary, but
+/// muted text that brightens to ACCENT_BRIGHT on hover.
+fn ghost_pill_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+    pill_button_style(status, theme::MUTED, true)
+}
+
+fn pill_button_style(
+    status: button::Status,
+    idle_text: iced::Color,
+    brighten_on_hover: bool,
+) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: Some(Background::Color(if hovered {
+            iced::Color::from_rgba(theme::ACCENT.r, theme::ACCENT.g, theme::ACCENT.b, 0.15)
+        } else {
+            theme::SURFACE
+        })),
+        text_color: if hovered && brighten_on_hover {
+            theme::ACCENT_BRIGHT
+        } else {
+            idle_text
+        },
+        border: Border {
+            radius: 999.0.into(),
+            width: 0.0,
+            color: iced::Color::TRANSPARENT,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    }
 }
 
 fn main_view(m: &app::MainModel) -> Column<'_, Message> {
