@@ -30,6 +30,9 @@ pub struct MainModel {
     pub user: UserPublic,
     pub guilds: Vec<GuildInfo>,
     pub active_channel: Option<i64>,
+    /// Guild owning [`Self::active_channel`]; kept in sync by `select_channel`
+    /// so the chip row can highlight the right orb.
+    pub active_guild: Option<i64>,
     /// Messages per channel id, oldest first.
     pub messages: HashMap<i64, Vec<ChatMessage>>,
     pub unread: HashMap<i64, u32>,
@@ -45,6 +48,7 @@ impl MainModel {
             user,
             guilds: Vec::new(),
             active_channel: None,
+            active_guild: None,
             messages: HashMap::new(),
             unread: HashMap::new(),
             composer: String::new(),
@@ -79,6 +83,10 @@ pub struct App {
     /// Set when the server reports a newer client; drives the "Update ready"
     /// banner. Cleared by [`Msg::DismissUpdate`].
     pub update: Option<UpdateInfo>,
+    /// Transport liveness for the status orb: true on sign-in/Ready, false on
+    /// WsGone. A bool, never a parsed reason string — the orb has exactly two
+    /// states (green live / amber reconnecting).
+    pub ws_live: bool,
 }
 
 impl App {
@@ -110,6 +118,8 @@ pub enum Msg {
     PasswordChanged(String),
     ComposerChanged(String),
     ChannelSelected(i64),
+    /// A guild orb was clicked: select that guild's first text channel.
+    GuildSelected(i64),
     SubmitLogin,
     SubmitRegister,
     LoggedIn {
@@ -174,27 +184,22 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
         }
         Msg::SubmitLogin => submit_credentials(app, true),
         Msg::SubmitRegister => submit_credentials(app, false),
-        Msg::ChannelSelected(id) => {
-            if let Screen::Main(m) = &mut app.screen {
-                m.active_channel = Some(id);
-                m.unread.remove(&id);
-                let last = m
-                    .messages
-                    .get(&id)
-                    .and_then(|v| v.last())
-                    .map(|c| c.id)
-                    .unwrap_or(0);
-                Some(Effect::WsSend(ClientMessage::Read {
-                    channel_id: id,
-                    last_read_message_id: last,
-                }))
-            } else {
-                None
+        Msg::ChannelSelected(id) => select_channel(app, id),
+        Msg::GuildSelected(guild_id) => {
+            let first = app
+                .main()
+                .and_then(|m| m.guilds.iter().find(|g| g.id == guild_id))
+                .and_then(|g| g.channels.iter().find(|c| c.kind == "text"))
+                .map(|c| c.id);
+            match first {
+                Some(id) => select_channel(app, id),
+                None => None,
             }
         }
         Msg::LoggedIn { token, user } => {
             app.screen = Screen::Main(Box::new(MainModel::new(token.clone(), user)));
             app.status = None;
+            app.ws_live = true;
             Some(Effect::WsConnect { token })
         }
         Msg::LoginFailed(reason) => {
@@ -202,28 +207,21 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
             None
         }
         Msg::Ready(user, guilds) => {
-            let mut effect = None;
+            app.ws_live = true;
             if let Screen::Main(m) = &mut app.screen {
                 m.user = user;
                 m.guilds = guilds;
                 app.status = None;
-                // Land on the first text channel, Discord-style.
-                if let Some(first) = m
-                    .guilds
+            }
+            // Land on the first text channel, Discord-style.
+            let first = app.main().and_then(|m| {
+                m.guilds
                     .iter()
                     .flat_map(|g| g.channels.iter())
                     .find(|c| c.kind == "text")
-                {
-                    let id = first.id;
-                    m.active_channel = Some(id);
-                    m.unread.remove(&id);
-                    effect = Some(Effect::WsSend(ClientMessage::Read {
-                        channel_id: id,
-                        last_read_message_id: 0,
-                    }));
-                }
-            }
-            effect
+                    .map(|c| c.id)
+            });
+            first.and_then(|id| select_channel(app, id))
         }
         Msg::Incoming(sm) => incoming(app, sm),
         Msg::UnreadCounts(map) => {
@@ -264,6 +262,7 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
         }
         Msg::WsGone(reason) => {
             app.status = Some(reason);
+            app.ws_live = false;
             None
         }
         Msg::UpdateAvailable {
@@ -285,6 +284,34 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
             .as_ref()
             .and_then(|u| u.download_url.clone())
             .map(Effect::OpenUrl),
+    }
+}
+
+/// Marks `channel_id` active, clears its badge, and asks the server to read
+/// up to the latest message we know about. Shared by channel clicks, guild
+/// orb clicks, and the post-Ready auto-selection so all three stay in sync
+/// (including which guild orb is highlighted).
+fn select_channel(app: &mut App, channel_id: i64) -> Option<Effect> {
+    if let Screen::Main(m) = &mut app.screen {
+        m.active_channel = Some(channel_id);
+        m.unread.remove(&channel_id);
+        m.active_guild = m
+            .guilds
+            .iter()
+            .find(|g| g.channels.iter().any(|c| c.id == channel_id))
+            .map(|g| g.id);
+        let last = m
+            .messages
+            .get(&channel_id)
+            .and_then(|v| v.last())
+            .map(|c| c.id)
+            .unwrap_or(0);
+        Some(Effect::WsSend(ClientMessage::Read {
+            channel_id,
+            last_read_message_id: last,
+        }))
+    } else {
+        None
     }
 }
 
@@ -675,6 +702,95 @@ mod tests {
         );
         update(&mut app, Msg::DismissUpdate);
         assert!(app.update.is_none(), "dismiss hides the banner");
+    }
+
+    fn guild(id: i64, name: &str, text_channels: &[(i64, &str)]) -> GuildInfo {
+        GuildInfo {
+            id,
+            name: (*name).into(),
+            channels: text_channels
+                .iter()
+                .map(|(cid, cname)| ChannelInfo {
+                    id: *cid,
+                    name: (*cname).into(),
+                    kind: "text".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn guild_selected_switches_to_that_guilds_first_text_channel() {
+        let mut app = logged_in_app(
+            user(1, "a"),
+            vec![
+                guild(1, "Welcome", &[(11, "general"), (12, "random")]),
+                guild(2, "Other", &[(21, "announcements")]),
+            ],
+        );
+        // Badge the channel GuildSelected will land on: selecting must clear it.
+        if let Screen::Main(m) = &mut app.screen {
+            m.unread.insert(21, 3);
+        }
+        match update(&mut app, Msg::GuildSelected(2)) {
+            Some(Effect::WsSend(ClientMessage::Read {
+                channel_id,
+                last_read_message_id,
+            })) => {
+                assert_eq!(channel_id, 21, "guild 2's first text channel");
+                assert_eq!(last_read_message_id, 0, "no local history yet");
+            }
+            other => panic!("expected Read effect, got {other:?}"),
+        }
+        let m = app.main().unwrap();
+        assert_eq!(m.active_channel, Some(21));
+        assert_eq!(m.active_guild, Some(2));
+        assert!(!m.unread.contains_key(&21), "badge cleared on select");
+    }
+
+    #[test]
+    fn guild_selected_without_text_channels_is_inert() {
+        let mut app = App::default();
+        update(
+            &mut app,
+            Msg::LoggedIn {
+                token: "t".into(),
+                user: user(1, "a"),
+            },
+        );
+        let voice_only = vec![GuildInfo {
+            id: 5,
+            name: "Lounge".into(),
+            channels: vec![ChannelInfo {
+                id: 51,
+                name: "general".into(),
+                kind: "voice".into(),
+            }],
+        }];
+        update(&mut app, Msg::Ready(user(1, "a"), voice_only));
+        assert!(update(&mut app, Msg::GuildSelected(5)).is_none());
+        assert_eq!(app.main().unwrap().active_channel, None);
+    }
+
+    #[test]
+    fn ws_live_tracks_session_state() {
+        let mut app = App::default();
+        assert!(!app.ws_live, "not live before sign-in");
+        update(
+            &mut app,
+            Msg::LoggedIn {
+                token: "t".into(),
+                user: user(1, "a"),
+            },
+        );
+        assert!(app.ws_live, "live once signed in");
+        update(&mut app, Msg::WsGone("connection lost".into()));
+        assert!(!app.ws_live, "amber on transport loss");
+        update(
+            &mut app,
+            Msg::Ready(user(1, "a"), guild_with_text(&[(7, "general")])),
+        );
+        assert!(app.ws_live, "green again after Ready");
     }
 
     #[test]

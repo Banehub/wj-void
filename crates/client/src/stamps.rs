@@ -63,6 +63,13 @@ pub fn parse_created_at(s: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second)
 }
 
+/// Formats unix seconds as a zero-padded 24-hour `HH:MM` UTC clock string —
+/// what hover timestamps show next to a message group.
+pub fn format_clock(ts: i64) -> String {
+    let t = ts.rem_euclid(86_400);
+    format!("{:02}:{:02}", t / 3600, (t % 3600) / 60)
+}
+
 /// Days since the unix epoch for a civil date (Howard Hinnant's algorithm).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -99,5 +106,13 @@ mod tests {
     fn non_utc_offset_is_none() {
         // UTC-only contract: a +02:00 timestamp is ambiguous enough to skip.
         assert_eq!(parse_created_at("2026-12-10T03:04:05+02:00"), None);
+    }
+
+    #[test]
+    fn clock_format_is_zero_padded_24h_utc() {
+        assert_eq!(super::format_clock(1_796_871_845), "03:04");
+        // Negative epochs wrap via euclidean modulo rather than panicking.
+        assert_eq!(super::format_clock(-1), "23:59");
+        assert_eq!(super::format_clock(0), "00:00");
     }
 }

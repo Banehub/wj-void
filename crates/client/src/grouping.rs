@@ -13,42 +13,60 @@ pub struct MessageGroup<'a> {
     pub head_ts: Option<i64>,
 }
 
-/// Folds `msgs` (oldest first) into groups. Messages with `sent_at: None`
-/// always stand alone and break any run they sit inside.
-pub fn group_messages(msgs: &[ChatMessage]) -> Vec<MessageGroup<'_>> {
-    const GROUP_WINDOW_SECS: i64 = 300;
-    let mut out: Vec<MessageGroup<'_>> = Vec::new();
-    for m in msgs {
-        let prev_ts = out
-            .last()
-            .and_then(|g| g.items.last())
-            .and_then(|p| p.sent_at);
-        let merge = match (prev_ts, m.sent_at) {
-            (Some(p), Some(t)) => {
-                out.last().is_some_and(|g| g.author_id == m.author.id)
-                    && (t - p).abs() <= GROUP_WINDOW_SECS
-            }
-            _ => false,
-        };
-        if merge {
-            if let Some(g) = out.last_mut() {
-                g.items.push(m);
-            }
-        } else {
-            out.push(MessageGroup {
-                author_id: m.author.id,
-                author_name: m.author.username.clone(),
-                items: vec![m],
-                head_ts: m.sent_at,
-            });
+/// Lazy iterator over [`MessageGroup`]s. Yields each group **by value** so
+/// the view can render it without a temporary `Vec` outliving the frame —
+/// groups borrow only from the underlying slice (`'a`), never from each
+/// other.
+pub struct MessageGroups<'a> {
+    messages: std::iter::Peekable<std::slice::Iter<'a, ChatMessage>>,
+}
+
+impl<'a> MessageGroups<'a> {
+    pub fn new(msgs: &'a [ChatMessage]) -> Self {
+        MessageGroups {
+            messages: msgs.iter().peekable(),
         }
     }
-    out
+}
+
+impl<'a> Iterator for MessageGroups<'a> {
+    type Item = MessageGroup<'a>;
+
+    fn next(&mut self) -> Option<MessageGroup<'a>> {
+        const GROUP_WINDOW_SECS: i64 = 300;
+        let first = self.messages.next()?;
+        let mut items = vec![first];
+        let mut last_ts = first.sent_at;
+        // Consume the rest of this author's run: same author, within window.
+        while self
+            .messages
+            .peek()
+            .is_some_and(|m| m.author.id == first.author.id)
+        {
+            let merge = match (last_ts, self.messages.peek().and_then(|m| m.sent_at)) {
+                (Some(p), Some(t)) => (t - p).abs() <= GROUP_WINDOW_SECS,
+                _ => false,
+            };
+            if !merge {
+                break;
+            }
+            if let Some(m) = self.messages.next() {
+                last_ts = m.sent_at;
+                items.push(m);
+            }
+        }
+        Some(MessageGroup {
+            author_id: first.author.id,
+            author_name: first.author.username.clone(),
+            items,
+            head_ts: first.sent_at,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{group_messages, MessageGroup};
+    use super::{MessageGroup, MessageGroups};
     use crate::app::ChatMessage;
     use shared::UserPublic;
 
@@ -75,7 +93,7 @@ mod tests {
     #[test]
     fn same_author_within_five_minutes_merges_into_one_group() {
         let msgs = vec![msg(1, 7, "nyx", Some(1000)), msg(2, 7, "nyx", Some(1060))];
-        let groups = group_messages(&msgs);
+        let groups: Vec<_> = MessageGroups::new(&msgs).collect();
         assert_eq!(shape(&groups), vec![(7, 2)]);
         assert_eq!(groups[0].author_name, "nyx");
         assert_eq!(groups[0].head_ts, Some(1000));
@@ -84,7 +102,8 @@ mod tests {
     #[test]
     fn gap_over_five_minutes_splits_groups() {
         let msgs = vec![msg(1, 7, "nyx", Some(1000)), msg(2, 7, "nyx", Some(1301))];
-        assert_eq!(shape(&group_messages(&msgs)), vec![(7, 1), (7, 1)]);
+        let groups: Vec<_> = MessageGroups::new(&msgs).collect();
+        assert_eq!(shape(&groups), vec![(7, 1), (7, 1)]);
     }
 
     #[test]
@@ -93,7 +112,8 @@ mod tests {
             msg(1, 7, "nyx", Some(1000)),
             msg(2, 8, "orphan", Some(1000)),
         ];
-        assert_eq!(shape(&group_messages(&msgs)), vec![(7, 1), (8, 1)]);
+        let groups: Vec<_> = MessageGroups::new(&msgs).collect();
+        assert_eq!(shape(&groups), vec![(7, 1), (8, 1)]);
     }
 
     #[test]
@@ -103,11 +123,13 @@ mod tests {
             msg(2, 7, "nyx", None),
             msg(3, 7, "nyx", Some(1060)),
         ];
-        assert_eq!(shape(&group_messages(&msgs)), vec![(7, 1), (7, 1), (7, 1)]);
+        let groups: Vec<_> = MessageGroups::new(&msgs).collect();
+        assert_eq!(shape(&groups), vec![(7, 1), (7, 1), (7, 1)]);
     }
 
     #[test]
     fn empty_slice_yields_no_groups() {
-        assert!(group_messages(&[]).is_empty());
+        let groups: Vec<_> = MessageGroups::new(&[]).collect();
+        assert!(groups.is_empty());
     }
 }

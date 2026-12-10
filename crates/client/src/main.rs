@@ -1,6 +1,4 @@
 mod app;
-// Consumed by the Abyss message column in Task 6; unused until then.
-#[allow(dead_code)]
 mod grouping;
 mod keystore;
 mod net;
@@ -15,13 +13,15 @@ use std::sync::{Mutex, OnceLock};
 
 use futures_util::StreamExt;
 use iced::widget::operation;
-use iced::widget::{button, column, container, row, scrollable, text, text_input, Column, Id};
+use iced::widget::{
+    button, column, container, mouse_area, row, scrollable, text, text_input, Column, Id,
+};
 use iced::{event::listen, window, Background, Border, Length, Shadow, Size, Subscription, Task};
 use shared::ServerMessage;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use app::{App, ChatMessage, Effect, Msg, Screen};
+use app::{App, Effect, Msg, Screen};
 
 /// The net bridge's inbound channel, installed once before the window opens
 /// and taken exactly once by the subscription builder below.
@@ -34,6 +34,9 @@ const MESSAGES_ID: &str = "void-messages";
 struct Void {
     app: App,
     focused: bool,
+    /// Id of the message-group head currently hovered; drives timestamp
+    /// visibility (hover reveals the group's UTC clock). `None` = nothing.
+    hovered: Option<i64>,
 }
 
 impl Default for Void {
@@ -43,6 +46,7 @@ impl Default for Void {
         Void {
             app: App::default(),
             focused: true,
+            hovered: None,
         }
     }
 }
@@ -56,6 +60,8 @@ enum Message {
     SubmitComposer,
     Focused,
     Unfocused,
+    /// Mouse entered/left a message group's header row.
+    RowHovered(Option<i64>),
 }
 
 fn main() -> iced::Result {
@@ -131,6 +137,10 @@ fn update(state: &mut Void, message: Message) -> Task<Message> {
             state.focused = false;
             Task::none()
         }
+        Message::RowHovered(id) => {
+            state.hovered = id;
+            Task::none()
+        }
         Message::SubmitComposer => {
             let text = state
                 .app
@@ -198,7 +208,7 @@ fn dispatch_effect(effect: Effect) {
 fn view(state: &Void) -> iced::widget::Container<'_, Message> {
     let body: Column<Message> = match &state.app.screen {
         Screen::Login(m) => login_view(m),
-        Screen::Main(m) => main_view(m),
+        Screen::Main(m) => main_view(m, state.app.ws_live, state.hovered),
     };
     let status = match &state.app.status {
         Some(s) => text(s.clone()).size(12).color(theme::MUTED),
@@ -348,82 +358,94 @@ fn pill_button_style(
     }
 }
 
-fn main_view(m: &app::MainModel) -> Column<'_, Message> {
-    let mut rail = column![]
-        .spacing(theme::GAP)
-        .padding(theme::GAP)
-        .width(Length::Fixed(72.0));
-    for g in &m.guilds {
-        rail = rail.push(text(g.name.clone()).size(13));
-    }
+/// Orb diameter for message-group heads; continuation lines indent by this
+/// plus GAP so every body line aligns under the first one's content.
+const ORB_SIZE: f32 = 28.0;
 
-    let mut channels = column![]
-        .spacing(2)
-        .padding(theme::GAP)
-        .width(Length::Fixed(200.0));
+fn main_view(m: &app::MainModel, ws_live: bool, hovered: Option<i64>) -> Column<'_, Message> {
+    // ── Floating chip row: guild orbs, channel pills, status orb ──
+    let active_guild = m.active_guild.or_else(|| {
+        m.active_channel.and_then(|id| {
+            m.guilds
+                .iter()
+                .find(|g| g.channels.iter().any(|c| c.id == id))
+                .map(|g| g.id)
+        })
+    });
+
+    let mut chips = row![].spacing(theme::GAP).align_y(iced::Alignment::Center);
     for g in &m.guilds {
-        channels = channels.push(text(g.name.clone()).size(13));
-        for c in &g.channels {
-            if c.kind == "text" {
+        chips = chips.push(
+            button(orb_circle(
+                &initials(&g.name),
+                theme::orb_color(g.id),
+                36.0,
+                active_guild == Some(g.id),
+            ))
+            .on_press(Message::Net(Msg::GuildSelected(g.id)))
+            .style(neutral_button_style),
+        );
+    }
+    if let Some(gid) = active_guild {
+        if let Some(g) = m.guilds.iter().find(|g| g.id == gid) {
+            for c in &g.channels {
+                if c.kind != "text" {
+                    continue;
+                }
                 let badge = m.unread.get(&c.id).copied().unwrap_or(0);
-                let label = if badge > 0 {
-                    format!("# {}  ({badge})", c.name)
-                } else {
-                    format!("# {}", c.name)
-                };
-                channels = channels.push(
-                    button(text(label))
-                        .on_press(Message::Net(Msg::ChannelSelected(c.id)))
-                        .padding(theme::GAP / 2.0),
-                );
-            } else {
-                channels = channels.push(text(format!("🔊 {}", c.name)).size(13));
+                chips = chips.push(channel_pill(c, badge, m.active_channel == Some(c.id)));
             }
         }
     }
+    chips = chips.push(status_orb(ws_live));
 
-    let header_name = m
-        .active_channel
-        .and_then(|id| {
-            m.guilds
-                .iter()
-                .flat_map(|g| g.channels.iter())
-                .find(|c| c.id == id)
-        })
-        .map(|c| format!("# {}", c.name))
-        .unwrap_or_else(|| "The Void".to_string());
-
-    let messages = match m.active_channel.and_then(|id| m.messages.get(&id)) {
-        Some(list) => Column::with_children(list.iter().map(|msg| message_row(msg).into()))
-            .spacing(theme::GAP)
+    // ── Centered message column: grouped runs, hover-revealed timestamps ──
+    let messages = match m.active_channel {
+        None => column![text("Select a channel").color(theme::DIM).size(14)],
+        Some(id) => match m.messages.get(&id) {
+            Some(list) if !list.is_empty() => Column::with_children(
+                grouping::MessageGroups::new(list).map(|g| message_group(g, hovered).into()),
+            )
+            .spacing(theme::GAP * 1.5)
             .padding(theme::GAP),
-        None => column![text("Select a channel")].padding(theme::GAP),
+            _ => column![text("nothing here yet — the void waits")
+                .color(theme::DIM)
+                .size(14)],
+        },
     };
 
-    let composer = row![
-        text_input("Message", &m.composer)
-            .on_input(|v| Message::Net(Msg::ComposerChanged(v)))
-            .on_submit(Message::SubmitComposer)
-            .padding(theme::GAP),
-        button("Send")
-            .on_press(Message::Net(Msg::ComposerSubmitted(m.composer.clone())))
-            .padding(theme::GAP),
-    ]
+    // ── Composer pill, bottom-center ──
+    let composer = container(
+        row![
+            text_input("Message", &m.composer)
+                .on_input(|v| Message::Net(Msg::ComposerChanged(v)))
+                .on_submit(Message::SubmitComposer)
+                .style(pill_input_style)
+                .padding(theme::GAP),
+            button(text("Send").color(theme::MUTED).size(15))
+                .on_press(Message::Net(Msg::ComposerSubmitted(m.composer.clone())))
+                .style(ghost_pill_style)
+                .padding(theme::GAP),
+        ]
+        .spacing(theme::GAP / 2.0),
+    )
+    .width(Length::Fixed(680.0))
+    .center_x(Length::Fill)
     .padding(theme::GAP);
 
-    column![row![
-        container(rail).style(panel_style(theme::RAIL)),
-        container(channels).style(panel_style(theme::RAIL)),
-        column![
-            text(header_name).size(16),
+    column![
+        container(chips).center_x(Length::Fill).padding(theme::GAP),
+        container(
             scrollable(messages)
                 .id(Id::from(MESSAGES_ID))
-                .height(Length::Fill),
-            composer,
-        ]
+                .height(Length::Fill)
+        )
+        .width(Length::Fixed(680.0))
+        .center_x(Length::Fill)
         .height(Length::Fill),
+        composer,
     ]
-    .height(Length::Fill),]
+    .height(Length::Fill)
 }
 
 /// Flat panel backdrop: `Container` has no `.color()` in iced 0.14 — the
@@ -435,10 +457,210 @@ fn panel_style(color: iced::Color) -> impl Fn(&iced::Theme) -> container::Style 
     }
 }
 
-fn message_row(msg: &ChatMessage) -> Column<'_, Message> {
-    column![
-        text(msg.author.username.clone()).size(13),
-        text(msg.content.clone()),
+/// Like [`panel_style`] but with a fully rounded border — the orb/pill shape.
+fn rounded_style(color: iced::Color) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_theme: &iced::Theme| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border {
+            radius: 999.0.into(),
+            width: 0.0,
+            color: iced::Color::TRANSPARENT,
+        },
+        ..Default::default()
+    }
+}
+
+/// Two uppercase characters from a name for the orb glyph (GuildInfo and
+/// UserPublic carry no icon field, so orbs show initials per the design doc).
+fn initials(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .take(2)
+        .collect();
+    if out.is_empty() {
+        out.push('?');
+    }
+    out.to_uppercase()
+}
+
+/// A round code-drawn orb: two stacked alpha layers per the design doc's glow
+/// recipe — darker rim outside, lighter face inside reads as a soft gradient
+/// at orb scale. `ring` marks the active guild with an ACCENT_BRIGHT border.
+/// The `'a` output lifetime is unconstrained on purpose: all content is
+/// owned, so any lifetime satisfies it, and the call site pins `'a` to
+/// whatever the surrounding view tree uses (`Container` is invariant, so a
+/// hardcoded `'static` would clash with borrowed siblings).
+fn orb_circle<'a>(
+    label: &str,
+    color: iced::Color,
+    size: f32,
+    ring: bool,
+) -> iced::widget::Container<'a, Message> {
+    let inner = size * 0.66;
+    let pad = (size - inner) / 2.0;
+    let rim = iced::Color::from_rgb(color.r * 0.7, color.g * 0.7, color.b * 0.7);
+    container(
+        container(
+            column![text(label.to_string()).color(theme::TEXT).size(size * 0.32)]
+                .width(Length::Fill)
+                .align_x(iced::Alignment::Center)
+                .padding(iced::Padding {
+                    top: size * 0.15,
+                    ..Default::default()
+                }),
+        )
+        .width(Length::Fixed(inner))
+        .height(Length::Fixed(inner))
+        .style(rounded_style(color)),
+    )
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .style(move |_theme: &iced::Theme| container::Style {
+        background: Some(Background::Color(rim)),
+        border: Border {
+            radius: 999.0.into(),
+            width: if ring { 2.0 } else { 0.0 },
+            color: if ring {
+                theme::ACCENT_BRIGHT
+            } else {
+                iced::Color::TRANSPARENT
+            },
+        },
+        ..Default::default()
+    })
+    .padding(pad)
+}
+
+/// Buttons wrapping orbs stay visually neutral — no fill, no border, no
+/// shadow; the orb itself carries all the styling.
+fn neutral_button_style(_theme: &iced::Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: None,
+        text_color: theme::TEXT,
+        border: Border {
+            radius: 999.0.into(),
+            width: 0.0,
+            color: iced::Color::TRANSPARENT,
+        },
+        shadow: Shadow::default(),
+        snap: false,
+    }
+}
+
+/// A channel pill in the floating chip row: `# name`, unread badge appended
+/// when > 0. The active pill gets a SURFACE fill and an ACCENT ring.
+fn channel_pill(
+    c: &shared::ChannelInfo,
+    badge: u32,
+    active: bool,
+) -> iced::widget::Button<'_, Message> {
+    let label = if badge > 0 {
+        format!("# {} · {}", c.name, badge)
+    } else {
+        format!("# {}", c.name)
+    };
+    button(
+        text(label)
+            .color(if active { theme::TEXT } else { theme::MUTED })
+            .size(14),
+    )
+    .on_press(Message::Net(Msg::ChannelSelected(c.id)))
+    .style(
+        move |_theme: &iced::Theme, status: button::Status| button::Style {
+            background: Some(Background::Color(match status {
+                button::Status::Hovered | button::Status::Pressed => {
+                    iced::Color::from_rgba(theme::ACCENT.r, theme::ACCENT.g, theme::ACCENT.b, 0.15)
+                }
+                _ => {
+                    if active {
+                        theme::SURFACE
+                    } else {
+                        iced::Color::TRANSPARENT
+                    }
+                }
+            })),
+            text_color: theme::TEXT,
+            border: Border {
+                radius: 999.0.into(),
+                width: if active { 1.0 } else { 0.0 },
+                color: if active {
+                    theme::ACCENT
+                } else {
+                    iced::Color::TRANSPARENT
+                },
+            },
+            shadow: Shadow::default(),
+            snap: false,
+        },
+    )
+    .padding(theme::GAP / 2.0)
+}
+
+/// The connection status orb: green when live, amber while reconnecting. Two
+/// stacked alpha layers (soft halo outside, solid core inside) per the design
+/// doc's glow recipe — static, no pulse (motion flourishes are deferred).
+fn status_orb<'a>(live: bool) -> iced::widget::Container<'a, Message> {
+    let color = if live { theme::POSITIVE } else { theme::AMBER };
+    container(
+        container(text(" ").size(1))
+            .width(Length::Fixed(8.0))
+            .height(Length::Fixed(8.0))
+            .style(rounded_style(color)),
+    )
+    .width(Length::Fixed(14.0))
+    .height(Length::Fixed(14.0))
+    .style(rounded_style(iced::Color::from_rgba(
+        color.r, color.g, color.b, 0.3,
+    )))
+    .padding(3.0)
+}
+
+/// One author run: orb + name header (hover reveals the UTC clock in a
+/// fixed-width slot so revealing never shifts layout) with every message body
+/// indented beneath, aligned past the orb.
+/// Takes the group **by value**: every widget below clones what it needs, so
+/// nothing borrowed from the (frame-temporary) group escapes into the view
+/// tree — that is what lets the lazy [`grouping::MessageGroups`] iterator feed
+/// `Column::with_children` directly.
+fn message_group<'a>(g: grouping::MessageGroup<'_>, hovered: Option<i64>) -> Column<'a, Message> {
+    let head_id = g.items.first().map(|m| m.id).unwrap_or(0);
+    let ts_text = match g.head_ts {
+        Some(ts) if hovered == Some(head_id) => stamps::format_clock(ts),
+        _ => String::new(),
+    };
+
+    let head = row![
+        orb_circle(
+            &initials(&g.author_name),
+            theme::orb_color(g.author_id),
+            ORB_SIZE,
+            false
+        ),
+        column![text(g.author_name.clone())
+            .font_maybe(theme::display_font())
+            .color(theme::TEXT)
+            .size(14)]
+        .spacing(2),
+        container(text(ts_text).color(theme::MUTED).size(12)).width(Length::Fixed(44.0)),
     ]
-    .spacing(2)
+    .spacing(theme::GAP)
+    .align_y(iced::Alignment::Center);
+
+    let head = mouse_area(head)
+        .on_enter(Message::RowHovered(Some(head_id)))
+        .on_exit(Message::RowHovered(None));
+
+    let mut col = column![head].spacing(2);
+    for m in &g.items {
+        // iced 0.14's Text has no `.padding()`; the indent goes on a wrapping
+        // container instead.
+        col = col.push(
+            container(text(m.content.clone()).color(theme::TEXT)).padding(iced::Padding {
+                left: ORB_SIZE + theme::GAP,
+                ..Default::default()
+            }),
+        );
+    }
+    col
 }

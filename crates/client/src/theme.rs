@@ -34,6 +34,10 @@ pub const TEAL: Color = Color::from_rgb(0.490, 0.847, 0.784); // #7dd8c8
 pub const DANGER: Color = Color::from_rgb(0.929, 0.259, 0.271); // #ed4245
 /// Success / live.
 pub const POSITIVE: Color = Color::from_rgb(0.341, 0.949, 0.529); // #57f287
+/// Reconnecting state for the status orb — the palette's only amber. The
+/// design doc pins the orb to exactly two states (green live / amber
+/// reconnecting); there is no red "offline" because net.rs retries forever.
+pub const AMBER: Color = Color::from_rgb8(240, 178, 60); // #f0b23c
 
 /// The spacing grid: every gap and padding is a multiple of this.
 /// f32 because iced's `Pixels` only converts from float/integer pixel types.
