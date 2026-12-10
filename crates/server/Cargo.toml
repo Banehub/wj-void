@@ -1,0 +1,29 @@
+[package]
+name = "void-server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "void-server"
+path = "src/main.rs"
+
+[dependencies]
+shared = { path = "../shared" }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+sqlx = { version = "0.8", features = ["runtime-tokio", "mysql", "macros", "chrono", "uuid"] }
+argon2 = "0.5"
+getrandom = "0.2"
+sha2 = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
