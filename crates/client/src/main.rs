@@ -80,8 +80,13 @@ fn main() -> iced::Result {
     rt.spawn(update::ticker(base, msg_tx));
     std::mem::forget(rt);
 
+    // Register the bundled display font. iced loads it lazily and falls back
+    // to system fonts on any failure, so this can never panic at startup.
+    theme::mark_fonts_registered();
+
     iced::application(Void::default, update, view)
         .title("The Void")
+        .font(theme::DISPLAY_FONT_BYTES)
         .window(window::Settings {
             size: Size::new(1024.0, 700.0),
             ..Default::default()
@@ -324,8 +329,8 @@ fn main_view(m: &app::MainModel) -> Column<'_, Message> {
     .padding(theme::GAP);
 
     column![row![
-        container(rail).style(panel_style(theme::SIDEBAR)),
-        container(channels).style(panel_style(theme::SIDEBAR)),
+        container(rail).style(panel_style(theme::RAIL)),
+        container(channels).style(panel_style(theme::RAIL)),
         column![
             text(header_name).size(16),
             scrollable(messages)
