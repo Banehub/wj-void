@@ -67,7 +67,8 @@ Cargo workspace with three crates:
 - **Attachments:** stored on local disk under a dedicated directory with per-message size caps (proposal: 8 MB default, builder may tune). Disk is finite (65 GB shared box) — caps and later cleanup are mandatory, not optional. Object storage is a later option.
 - **Voice/video topology:** WebRTC. Phase 1–3 use peer-to-peer mesh within a voice channel (practical up to ~6–8 participants); screenshare is an additional video track. A proper SFU is a later phase, as a separate component, when public scale demands it.
 - **NAT traversal:** coturn deployed on the VPS (UDP relay range, e.g. 49152–49999 or narrower; auth via short-lived credentials issued by our server). TURN/TLS fallback for hostile networks.
-- **TLS:** behind the existing nginx with a new vhost (certbot/Let's Encrypt). Domain/subdomain choice is an owner/deploy-time decision; development can run against IP + hosts file.
+- **Domain & TLS:** served on a subdomain of `devcrafthouse.com` behind Cloudflare (owner has a CF API key; exact subdomain pending the app name — placeholder `app.devcrafthouse.com`). HTTP/WebSocket traffic goes through the Cloudflare proxy (orange cloud): it absorbs bandwidth (critical for the shared-box constraint) and can cache attachments. WebSocket keepalive pings must stay under Cloudflare's idle timeout (~100 s) — use a ≤30 s ping interval. Origin TLS via Cloudflare origin certificate or certbot.
+- **TURN exposure:** Cloudflare's free proxy does not carry raw UDP, so coturn gets its own DNS-only (grey-cloud) A record with dedicated UDP/TCP relay ports pointed directly at the VPS. Revisit if CF Spectrum or a managed TURN service becomes viable at public scale.
 - **Deployment:** systemd service, resource-capped (systemd `MemoryMax`), log to journald. **Nightly mysqldump backup cron from phase 1** — before friends' data accumulates.
 
 ### Client
@@ -89,7 +90,7 @@ serde JSON over WebSocket for v1 (simplicity and debuggability); binary framing 
 1. **Text MVP:** accounts, guilds/channels, persistent messages over WebSocket, MySQL schema + migrations, backup cron, nginx TLS deploy, cargo-dist installers for all three OSes. Friends start using it here.
 2. **Voice + screenshare:** join/leave voice channels, PTT + VAD, screenshare track, speaking indicators.
 3. **Video:** camera tiles with grid layout in voice channels.
-4. **Public readiness:** roles/permissions, invites, moderation (kick/ban), rate limiting, attachment caps enforcement, auto-update, anti-abuse basics. Later: SFU, DMs, mobile evaluation.
+4. **Public readiness:** invite-only public launch with capacity limits (owner decision) — invite codes gate registration and joining until capacity allows opening up; plus roles/permissions, moderation (kick/ban), rate limiting, attachment caps enforcement, auto-update, anti-abuse basics. Invite management (create/revoke/list) should land early in this phase since it gates the launch itself. Later: SFU, DMs, mobile evaluation.
 
 ## Left to the builder
 
@@ -106,8 +107,9 @@ serde JSON over WebSocket for v1 (simplicity and debuggability); binary framing 
 - **Single box = single point of failure:** backups from phase 1; restore procedure written down before friends depend on it.
 - **macOS notarization / Windows signing costs** for public distribution — owner decisions, flagged early so they don't block phase 4.
 
-## Owner decisions still pending (none block phases 0–1)
+## Owner decisions (resolved 2026-12-10)
 
-- Domain/subdomain the app will be served on (needed at phase-1 deploy).
-- App name and branding (placeholder until then).
-- Apple Developer account + code-signing budget before public release.
+- **Domain:** subdomain of `devcrafthouse.com` behind Cloudflare; owner has a CF API key. Exact subdomain pending the app name. Needed at phase-1 deploy.
+- **App name:** not chosen yet — placeholder branding until the owner decides.
+- **Signing/notarization:** no budget for now; a Mac device is available for builds (universal binaries possible). Consequence: macOS apps ship un-notarized, so Gatekeeper friction on first launch (documented workaround for friends); Windows ships unsigned, so SmartScreen warnings. Acceptable for the invite-only friends phase; revisit costs before an open public release.
+- **Public launch strategy:** invite-only with capacity limits so the platform can scale properly (reflected in phase 4).
