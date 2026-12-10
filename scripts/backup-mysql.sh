@@ -20,9 +20,29 @@ mkdir -p "$BACKUP_DIR"
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 out="$BACKUP_DIR/void-$stamp.sql.gz"
 
+# The mysql:// client tools don't parse URIs (that's a driver-side feature),
+# so split the URL into connection flags here.
+url="${DATABASE_URL#mysql://}"
+userinfo="${url%%@*}"
+rest="${url#*@}"
+hostport="${rest%%/*}"
+dbname="${rest#*/}"
+dbname="${dbname%%\?*}"
+dbuser="${userinfo%%:*}"
+dbpass="${userinfo#*:}"
+dbhost="${hostport%%:*}"
+dbport=""
+if [ "$dbhost" != "$hostport" ]; then dbport="${hostport##*:}"; fi
+
+dump_args=(--single-transaction --routines --events --host="$dbhost" --user="$dbuser")
+[ -n "$dbport" ] && dump_args+=(--port="$dbport")
+# MYSQL_PWD keeps the password out of the process list (and silences the
+# "password on command line" warning); still not secret against root, but
+# strictly better than argv for a nightly cron.
+if [ -n "$dbpass" ]; then export MYSQL_PWD="$dbpass"; fi
+
 # --single-transaction: consistent snapshot without locking chat tables.
-mysqldump --single-transaction --routines --events \
-    "$DATABASE_URL" | gzip -9 > "$out"
+mysqldump "${dump_args[@]}" "$dbname" | gzip -9 > "$out"
 
 size="$(du -h "$out" | cut -f1)"
 echo "[$(date -u +%FT%TZ)] backup ok: $out ($size)"
