@@ -1,0 +1,39 @@
+# nginx reverse proxy for void.devcrafthouse.com
+#
+# Cloudflare note: the free CF proxy carries HTTP/WebSocket fine, but NOT raw
+# UDP — coturn (voice) needs its own DNS-only (grey-cloud) record pointing at
+# this box; see coturn.example.conf.
+#
+# Install:
+#   sudo cp nginx-vhost.conf.example /etc/nginx/sites-available/void.devcrafthouse.com
+#   sudo ln -s /etc/nginx/sites-available/void.devcrafthouse.com /etc/nginx/sites-enabled/
+#   # TLS via certbot: sudo certbot --nginx -d void.devcrafthouse.com
+#   sudo nginx -t && sudo systemctl reload nginx
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name void.devcrafthouse.com;
+
+    # certbot will rewrite this block to 443 + TLS once issued.
+
+    location / {
+        proxy_pass http://127.0.0.1:8790;
+        proxy_http_version 1.1;
+
+        # WebSocket upgrade headers (required for /ws).
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Chat frames are small and frequent: don't let nginx buffer them,
+        # and keep idle connections well under Cloudflare's ~100s timeout.
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+}

@@ -73,8 +73,27 @@ Environment variables (see `.env.example`):
 | `SESSION_TTL_DAYS` | `30` | Session token lifetime |
 | `RATE_LIMIT_MAX` | `30` | Login attempts per IP+username per 10 min |
 
+## Releases
+
+Pushing a tag like `v0.1.0` triggers `.github/workflows/release.yml`, which uses [cargo-dist](https://github.com/axodotdev/cargo-dist) to build and attach to a GitHub Release:
+
+| Platform | Artifacts |
+|---|---|
+| Windows | MSI installer + `.zip` archive |
+| macOS | `.tar.xz` archives (x86_64 + arm64) |
+| Linux | `.tar.xz` archives (x86_64) |
+| Any | `shell` / `powershell` install scripts, checksums, source tarball |
+
+Both binaries ship: `void-client` (the desktop app) and `void-server` (grab the archive to deploy on the VPS without compiling).
+
+**Artifacts are unsigned** (no code-signing budget). Expect friction and document the workarounds:
+
+- **Windows:** SmartScreen will warn — "More info" → "Run anyway".
+- **macOS:** Gatekeeper blocks first launch — right-click → Open, or `xattr -dr com.apple.quarantine /Applications/The\ Void.app`.
+- **Linux:** run the binary from the extracted archive; no package-manager integration yet.
+
 ## Deployment notes
 
-Templates live in `crates/server/deploy/` (added with the packaging task): systemd unit, nginx vhost for `void.devcrafthouse.com`, coturn example, MySQL backup script. Note: Cloudflare's free proxy carries HTTP/WebSocket but not raw UDP — coturn needs its own DNS-only record.
+Templates live in `crates/server/deploy/`: `void-server.service` (systemd unit), `nginx-vhost.conf.example` (vhost for `void.devcrafthouse.com` with WebSocket upgrade headers), `coturn.example.conf` (voice relay, for the future voice task), `server.env.example`. Plus `scripts/backup-mysql.sh` (mysqldump + gzip, 14-day retention, cron-ready).
 
-macOS builds are unsigned for now (no signing budget): first launch requires right-click → Open, or `xattr -dr com.apple.quarantine /Applications/The\ Void.app`.
+Note: Cloudflare's free proxy carries HTTP/WebSocket but not raw UDP — coturn needs its own DNS-only (grey-cloud) record.

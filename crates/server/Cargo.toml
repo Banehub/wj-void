@@ -2,6 +2,15 @@
 name = "void-server"
 version.workspace = true
 edition.workspace = true
+description = "The Void — a self-hosted Discord replacement (server)"
+authors = ["The Void contributors"]
+repository = "https://github.com/Banehub/wj-void"
+
+[package.metadata.wix]
+upgrade-guid = "462AD076-2552-49E1-BB52-014DE4A9135B"
+path-guid = "C53E3E6D-3A62-48CB-B41B-C8C2BC180C33"
+license = false
+eula = false
 
 [[bin]]
 name = "void-server"

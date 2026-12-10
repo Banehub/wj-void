@@ -2,6 +2,15 @@
 name = "void-client"
 version.workspace = true
 edition.workspace = true
+description = "The Void — a self-hosted Discord replacement (desktop client)"
+authors = ["The Void contributors"]
+repository = "https://github.com/Banehub/wj-void"
+
+[package.metadata.wix]
+upgrade-guid = "AEB707FC-1990-46A6-879F-F0170CC4073A"
+path-guid = "5B9E8B40-923C-4DEE-B848-1B3C1A876CF9"
+license = false
+eula = false
 
 [[bin]]
 name = "void-client"

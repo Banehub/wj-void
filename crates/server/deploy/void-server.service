@@ -1,0 +1,33 @@
+# systemd unit for void-server on the VPS.
+#
+# Install:
+#   sudo cp void-server.service /etc/systemd/system/
+#   sudo mkdir -p /etc/void && sudo cp server.env.example /etc/void/server.env
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now void-server
+#
+# The binary itself lives at /usr/local/bin/void-server (copy it from a
+# GitHub Release asset or build it on the box).
+
+[Unit]
+Description=The Void — self-hosted Discord replacement server
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/void-server
+EnvironmentFile=/etc/void/server.env
+Restart=always
+RestartSec=5
+# Comfortable headroom for a small friend-group server; raise if needed.
+MemoryMax=512M
+
+# Hardening: the process only needs to read its env file and write logs to journald.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
