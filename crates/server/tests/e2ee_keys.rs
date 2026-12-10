@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use shared::{
-    decrypt_own, encrypt_for_members, encode_client, parse_server, ClientMessage, IdentityKey,
+    decrypt_own, encode_client, encrypt_for_members, parse_server, ClientMessage, IdentityKey,
     MemberKey, ServerMessage, UserPublic,
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -28,7 +28,10 @@ async fn maybe_pool() -> Option<sqlx::MySqlPool> {
                 .connect(&url)
                 .await
                 .expect("connect to test database");
-            sqlx::migrate!("./migrations").run(&pool).await.expect("migrations");
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .expect("migrations");
             Some(pool)
         }
         _ => {
@@ -145,7 +148,11 @@ async fn fetch_members(base: &str, token: &str, channel_id: i64) -> Vec<MemberKe
         .send()
         .await
         .expect("members request");
-    assert!(res.status().is_success(), "members failed: {:?}", res.status());
+    assert!(
+        res.status().is_success(),
+        "members failed: {:?}",
+        res.status()
+    );
     let body: Value = res.json().await.expect("json body");
     serde_json::from_value::<Vec<MemberKey>>(body).expect("member list shape")
 }
@@ -162,7 +169,9 @@ fn unique(prefix: &str) -> String {
 
 #[tokio::test]
 async fn register_publishes_key_and_members_serves_it() {
-    let Some(pool) = maybe_pool().await else { return };
+    let Some(pool) = maybe_pool().await else {
+        return;
+    };
     let base = spawn_server(pool).await;
     let alice = IdentityKey::generate();
     let (token, id) = register(&base, &unique("alice"), Some(&alice.public_key)).await;
@@ -171,13 +180,18 @@ async fn register_publishes_key_and_members_serves_it() {
     assert_eq!(user.id, id);
 
     let list = fetch_members(&base, &token, channel_id).await;
-    let mine = list.iter().find(|m| m.user_id == id).expect("self in members");
+    let mine = list
+        .iter()
+        .find(|m| m.user_id == id)
+        .expect("self in members");
     assert_eq!(mine.public_key.as_deref(), Some(alice.public_key.as_str()));
 }
 
 #[tokio::test]
 async fn login_republishes_key() {
-    let Some(pool) = maybe_pool().await else { return };
+    let Some(pool) = maybe_pool().await else {
+        return;
+    };
     let base = spawn_server(pool).await;
     let bob_name = unique("bob");
     // Register without a key, then publish one via a later login.
@@ -208,7 +222,11 @@ async fn login_republishes_key() {
         .send()
         .await
         .expect("login request");
-    assert!(res.status().is_success(), "login failed: {:?}", res.status());
+    assert!(
+        res.status().is_success(),
+        "login failed: {:?}",
+        res.status()
+    );
 
     let after = fetch_members(&base, &token_a, channel_id).await;
     assert_eq!(
@@ -223,7 +241,9 @@ async fn login_republishes_key() {
 
 #[tokio::test]
 async fn malformed_public_key_is_rejected() {
-    let Some(pool) = maybe_pool().await else { return };
+    let Some(pool) = maybe_pool().await else {
+        return;
+    };
     let base = spawn_server(pool).await;
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
     let short_key = B64.encode([7u8; 16]); // wrong length
@@ -243,13 +263,18 @@ async fn malformed_public_key_is_rejected() {
 
 #[tokio::test]
 async fn members_endpoint_is_gated() {
-    let Some(pool) = maybe_pool().await else { return };
+    let Some(pool) = maybe_pool().await else {
+        return;
+    };
     let base = spawn_server(pool).await;
     let (token, _) = register(&base, &unique("erin"), None).await;
     let (_, channel_id, _) = ready_channel(&base, &token).await;
 
     // No bearer → 401.
-    assert_eq!(members(&base, "", channel_id).await, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        members(&base, "", channel_id).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
     // Valid session, channel the requester is not in → 403.
     assert_eq!(
         members(&base, &token, 999_999).await,
@@ -259,7 +284,9 @@ async fn members_endpoint_is_gated() {
 
 #[tokio::test]
 async fn envelope_content_round_trips_between_two_clients() {
-    let Some(pool) = maybe_pool().await else { return };
+    let Some(pool) = maybe_pool().await else {
+        return;
+    };
     let base = spawn_server(pool).await;
 
     let alice = IdentityKey::generate();
@@ -279,7 +306,10 @@ async fn envelope_content_round_trips_between_two_clients() {
     // Alice seals "hello void" to every member, exactly as the client does.
     let plaintext = "hello void";
     let encrypted = encrypt_for_members(plaintext, &recipients, id_a, &alice.public_key).unwrap();
-    assert!(!encrypted.contains(plaintext), "content must not be cleartext");
+    assert!(
+        !encrypted.contains(plaintext),
+        "content must not be cleartext"
+    );
 
     let client_msg_id = uuid::Uuid::new_v4().to_string();
     sock_a

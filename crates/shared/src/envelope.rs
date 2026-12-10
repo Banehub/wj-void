@@ -51,8 +51,7 @@ fn extract<T: serde::de::DeserializeOwned>(raw: &str) -> Result<(u16, T), String
         _ => return Err("missing or invalid protocol version field 'v'".into()),
     };
     check_version(v)?;
-    let msg: T =
-        serde_json::from_value(value).map_err(|e| format!("unrecognized message: {e}"))?;
+    let msg: T = serde_json::from_value(value).map_err(|e| format!("unrecognized message: {e}"))?;
     Ok((v, msg))
 }
 
@@ -90,9 +89,7 @@ mod tests {
 
     #[test]
     fn version_mismatch_is_rejected_with_protocol_version_code() {
-        assert!(check_version(2)
-            .unwrap_err()
-            .contains("PROTOCOL_VERSION"));
+        assert!(check_version(2).unwrap_err().contains("PROTOCOL_VERSION"));
         assert!(check_version(PROTOCOL_VERSION).is_ok());
         let parsed = parse_client(r#"{"v":999,"type":"ping"}"#);
         assert!(
@@ -107,5 +104,4 @@ mod tests {
         assert!(parse_client(r#"{"v":1,"type":"nonsense"}"#).is_err());
         assert!(parse_client(r#"{"type":"ping"}"#).is_err()); // missing v
     }
-
 }

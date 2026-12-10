@@ -261,15 +261,13 @@ fn no_database() -> Response {
 /// Rate-limit key is the normalized username. Client IPs arrive via
 /// `CF-Connecting-IP` behind Cloudflare and can be folded into the key later.
 fn over_limit(state: &AppState, username: &str) -> bool {
-    !state
-        .limiter
-        .check(&username.trim().to_ascii_lowercase(), std::time::Instant::now())
+    !state.limiter.check(
+        &username.trim().to_ascii_lowercase(),
+        std::time::Instant::now(),
+    )
 }
 
-async fn register(
-    State(state): State<AppState>,
-    Json(creds): Json<Credentials>,
-) -> Response {
+async fn register(State(state): State<AppState>, Json(creds): Json<Credentials>) -> Response {
     if over_limit(&state, &creds.username) {
         return too_many_requests();
     }
@@ -406,7 +404,9 @@ mod tests {
                     .method("POST")
                     .uri("/api/login")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"username":"john","password":"hunter2hunter2"}"#))
+                    .body(Body::from(
+                        r#"{"username":"john","password":"hunter2hunter2"}"#,
+                    ))
                     .unwrap(),
             )
             .await

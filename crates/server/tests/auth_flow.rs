@@ -91,7 +91,10 @@ async fn register_returns_token_and_user() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     let token = body["token"].as_str().expect("token in body");
     assert_eq!(token.len(), 64);
-    assert_eq!(body["user"]["username"], username, "usernames stored lowercase");
+    assert_eq!(
+        body["user"]["username"], username,
+        "usernames stored lowercase"
+    );
     // The issued token resolves to the user.
     let user = auth::resolve_session(&pool, token).await;
     assert!(user.is_some(), "token must resolve to a session");
@@ -106,7 +109,11 @@ async fn duplicate_username_conflicts() {
     let username = unique_username("dup");
     let app = void_server::app::build_router(state_with(Some(pool.clone()), 30));
     let body = json!({ "username": username, "password": "hunter2hunter2" });
-    let (first, _) = post(app.clone(), json_request("/api/register", body.clone(), None)).await;
+    let (first, _) = post(
+        app.clone(),
+        json_request("/api/register", body.clone(), None),
+    )
+    .await;
     assert_eq!(first, StatusCode::OK);
     let (second, second_body) = post(app, json_request("/api/register", body, None)).await;
     assert_eq!(second, StatusCode::CONFLICT);
@@ -130,12 +137,27 @@ async fn login_failures_are_unauthorized_without_enumeration() {
     )
     .await;
 
-    let wrong_password =
-        post(app.clone(), json_request("/api/login", json!({ "username": username, "password": "wrong-password" }), None)).await;
+    let wrong_password = post(
+        app.clone(),
+        json_request(
+            "/api/login",
+            json!({ "username": username, "password": "wrong-password" }),
+            None,
+        ),
+    )
+    .await;
     assert_eq!(wrong_password.0, StatusCode::UNAUTHORIZED);
 
     let unknown_user = unique_username("nobody");
-    let unknown = post(app, json_request("/api/login", json!({ "username": unknown_user, "password": "hunter2hunter2" }), None)).await;
+    let unknown = post(
+        app,
+        json_request(
+            "/api/login",
+            json!({ "username": unknown_user, "password": "hunter2hunter2" }),
+            None,
+        ),
+    )
+    .await;
     assert_eq!(unknown.0, StatusCode::UNAUTHORIZED);
     // Identical error text for both failure modes.
     assert_eq!(wrong_password.1["error"], unknown.1["error"]);
@@ -182,8 +204,16 @@ async fn rate_limiter_blocks_excess_attempts() {
     let username = unique_username("rl");
     let body = json!({ "username": username, "password": "hunter2hunter2" });
     for i in 0..3 {
-        let (status, _) = post(app.clone(), json_request("/api/register", body.clone(), None)).await;
-        assert_ne!(status, StatusCode::TOO_MANY_REQUESTS, "attempt {i} should pass the limiter");
+        let (status, _) = post(
+            app.clone(),
+            json_request("/api/register", body.clone(), None),
+        )
+        .await;
+        assert_ne!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "attempt {i} should pass the limiter"
+        );
     }
     let (status, _) = post(app, json_request("/api/register", body, None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);

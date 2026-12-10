@@ -62,8 +62,14 @@ mod tests {
         assert!(limiter.check("john", base));
         assert!(!limiter.check("john", base));
         let later = base.checked_add(Duration::from_secs(601)).unwrap();
-        assert!(limiter.check("john", later), "fresh window allows attempt 1");
-        assert!(limiter.check("john", later), "fresh window allows attempt 2");
+        assert!(
+            limiter.check("john", later),
+            "fresh window allows attempt 1"
+        );
+        assert!(
+            limiter.check("john", later),
+            "fresh window allows attempt 2"
+        );
         assert!(!limiter.check("john", later), "attempt 3 exceeds max of 2");
     }
 
@@ -79,9 +85,7 @@ mod tests {
     #[test]
     fn instants_before_the_recorded_one_do_not_reset_the_window() {
         let limiter = RateLimiter::new(1, Duration::from_secs(600));
-        let later = Instant::now()
-            .checked_add(Duration::from_secs(60))
-            .unwrap();
+        let later = Instant::now().checked_add(Duration::from_secs(60)).unwrap();
         assert!(limiter.check("john", later));
         // A clock reading earlier than the stored one must not look like a new window.
         assert!(!limiter.check("john", Instant::now()));

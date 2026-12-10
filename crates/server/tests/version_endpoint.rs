@@ -8,12 +8,17 @@ use std::time::Duration;
 use axum::body::Body;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use void_server::{app::build_router, config::Config, ratelimit::RateLimiter, version::parse_release_info};
+use void_server::{
+    app::build_router, config::Config, ratelimit::RateLimiter, version::parse_release_info,
+};
 
 fn state_with(release_info_path: &str) -> void_server::app::AppState {
     let mut m = HashMap::new();
     if !release_info_path.is_empty() {
-        m.insert("VOID_RELEASE_INFO".to_string(), release_info_path.to_string());
+        m.insert(
+            "VOID_RELEASE_INFO".to_string(),
+            release_info_path.to_string(),
+        );
     }
     void_server::app::AppState {
         config: Config::from_map(&m),
@@ -92,7 +97,10 @@ fn parse_release_info_handles_valid_malformed_and_empty() {
     assert_eq!(ok.client_version.as_deref(), Some("1.2.3"));
     assert!(ok.download_url.is_none());
 
-    assert!(parse_release_info("not json at all").is_err(), "malformed is an error");
+    assert!(
+        parse_release_info("not json at all").is_err(),
+        "malformed is an error"
+    );
     assert!(parse_release_info("").is_err(), "empty is an error");
 }
 

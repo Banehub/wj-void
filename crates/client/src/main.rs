@@ -9,9 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use futures_util::StreamExt;
 use iced::widget::operation;
-use iced::widget::{
-    button, column, container, row, scrollable, text, text_input, Column, Id,
-};
+use iced::widget::{button, column, container, row, scrollable, text, text_input, Column, Id};
 use iced::{event::listen, window, Background, Length, Size, Subscription, Task};
 use shared::ServerMessage;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -57,13 +55,12 @@ enum Message {
 fn main() -> iced::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
         .init();
 
-    let base = std::env::var("VOID_SERVER_URL")
-        .unwrap_or_else(|_| "http://localhost:8790".to_string());
+    let base =
+        std::env::var("VOID_SERVER_URL").unwrap_or_else(|_| "http://localhost:8790".to_string());
     let (effect_tx, effect_rx) = mpsc::unbounded_channel::<Effect>();
     let (msg_tx, msg_rx) = mpsc::unbounded_channel::<Msg>();
     *NET_RX.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg_rx);
@@ -134,7 +131,14 @@ fn update(state: &mut Void, message: Message) -> Task<Message> {
         }
         Message::Net(msg) => {
             let mut tasks: Vec<Task<Message>> = Vec::new();
-            if let Msg::Incoming(sm @ ServerMessage::Message { author, channel_id, content, .. }) = &msg
+            if let Msg::Incoming(
+                sm @ ServerMessage::Message {
+                    author,
+                    channel_id,
+                    content,
+                    ..
+                },
+            ) = &msg
             {
                 let mine = state.app.me().map(|me| me.id) == Some(author.id);
                 let active = state.app.main().and_then(|m| m.active_channel);
@@ -188,9 +192,7 @@ fn view(state: &Void) -> Column<'_, Message> {
         None => text("").size(12),
     };
     let banner = state.app.update.as_ref().map(update_banner);
-    let mut col = column![]
-        .spacing(theme::GAP / 2.0)
-        .height(Length::Fill);
+    let mut col = column![].spacing(theme::GAP / 2.0).height(Length::Fill);
     if let Some(banner) = banner {
         col = col.push(banner);
     }
@@ -199,11 +201,7 @@ fn view(state: &Void) -> Column<'_, Message> {
 
 /// "Update ready" strip shown whenever the server reports a newer client.
 fn update_banner(info: &app::UpdateInfo) -> iced::widget::Container<'_, Message> {
-    let mut row = row![text(format!(
-        "Update ready: v{} is available.",
-        info.version
-    ))
-    .size(13)];
+    let mut row = row![text(format!("Update ready: v{} is available.", info.version)).size(13)];
     if info.download_url.is_some() {
         row = row.push(
             button("Download")
@@ -291,7 +289,10 @@ fn main_view(m: &app::MainModel) -> Column<'_, Message> {
     let header_name = m
         .active_channel
         .and_then(|id| {
-            m.guilds.iter().flat_map(|g| g.channels.iter()).find(|c| c.id == id)
+            m.guilds
+                .iter()
+                .flat_map(|g| g.channels.iter())
+                .find(|c| c.id == id)
         })
         .map(|c| format!("# {}", c.name))
         .unwrap_or_else(|| "The Void".to_string());
@@ -314,21 +315,19 @@ fn main_view(m: &app::MainModel) -> Column<'_, Message> {
     ]
     .padding(theme::GAP);
 
-    column![
-        row![
-            container(rail).style(panel_style(theme::SIDEBAR)),
-            container(channels).style(panel_style(theme::SIDEBAR)),
-            column![
-                text(header_name).size(16),
-                scrollable(messages)
-                    .id(Id::from(MESSAGES_ID))
-                    .height(Length::Fill),
-                composer,
-            ]
-            .height(Length::Fill),
+    column![row![
+        container(rail).style(panel_style(theme::SIDEBAR)),
+        container(channels).style(panel_style(theme::SIDEBAR)),
+        column![
+            text(header_name).size(16),
+            scrollable(messages)
+                .id(Id::from(MESSAGES_ID))
+                .height(Length::Fill),
+            composer,
         ]
         .height(Length::Fill),
     ]
+    .height(Length::Fill),]
 }
 
 /// Flat panel backdrop: `Container` has no `.color()` in iced 0.14 — the

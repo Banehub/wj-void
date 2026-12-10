@@ -52,7 +52,8 @@ fn decode_n(b64: &str, expected: usize) -> Result<Vec<u8>, String> {
 }
 
 fn decode_b64(b64: &str) -> Result<Vec<u8>, String> {
-    B64.decode(b64.trim()).map_err(|_| "invalid base64 payload".to_string())
+    B64.decode(b64.trim())
+        .map_err(|_| "invalid base64 payload".to_string())
 }
 
 fn derive_key(shared: &SharedSecret) -> ChaCha20Poly1305 {
@@ -148,8 +149,7 @@ pub fn encrypt_for_members(
             serde_json::Value::String(seal(pk, plaintext)?),
         );
     }
-    serde_json::to_string(&serde_json::Value::Object(map))
-        .map_err(|e| e.to_string())
+    serde_json::to_string(&serde_json::Value::Object(map)).map_err(|e| e.to_string())
 }
 
 /// Try to extract this user's entry from an envelope-map `content` and open
@@ -179,7 +179,10 @@ mod tests {
     fn seal_open_round_trip() {
         let bob = IdentityKey::generate();
         let envelope = seal(&bob.public_key, "hello void").expect("seal");
-        assert_ne!(envelope, "hello void", "content must not travel in the clear");
+        assert_ne!(
+            envelope, "hello void",
+            "content must not travel in the clear"
+        );
         assert_eq!(open(&envelope, &bob.secret_key).unwrap(), "hello void");
     }
 
@@ -224,13 +227,7 @@ mod tests {
             (3, None), // no published key yet
             (4, Some(carol.public_key.clone())),
         ];
-        let content = encrypt_for_members(
-            "team sync",
-            &recipients,
-            1,
-            &me.public_key,
-        )
-        .unwrap();
+        let content = encrypt_for_members("team sync", &recipients, 1, &me.public_key).unwrap();
         let map: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&content).unwrap();
         assert!(map.contains_key("1"), "self entry present for echo");

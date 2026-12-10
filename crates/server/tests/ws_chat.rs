@@ -44,7 +44,10 @@ fn test_state(pool: Option<sqlx::MySqlPool>, heartbeat_secs: u64) -> AppState {
         }
     }
     if heartbeat_secs > 0 {
-        map.insert("VOID_HEARTBEAT_SECS".to_string(), heartbeat_secs.to_string());
+        map.insert(
+            "VOID_HEARTBEAT_SECS".to_string(),
+            heartbeat_secs.to_string(),
+        );
     }
     AppState {
         config: Config::from_map(&map),
@@ -73,7 +76,11 @@ async fn register(base: &str, username: &str) -> (String, i64) {
         .send()
         .await
         .expect("register request");
-    assert!(res.status().is_success(), "register failed: {:?}", res.status());
+    assert!(
+        res.status().is_success(),
+        "register failed: {:?}",
+        res.status()
+    );
     let body: Value = res.json().await.expect("json body");
     (
         body["token"].as_str().expect("token").to_string(),
@@ -199,14 +206,13 @@ async fn chat_round_trip_persists_and_acks() {
         },
     )
     .await;
-    let count: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM messages WHERE channel_id = ? AND client_msg_id = ?",
-    )
-    .bind(channel)
-    .bind(&client_msg_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let count: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM messages WHERE channel_id = ? AND client_msg_id = ?")
+            .bind(channel)
+            .bind(&client_msg_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(count.0, 1, "duplicate client_msg_id must not insert again");
 }
 

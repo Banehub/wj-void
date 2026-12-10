@@ -45,6 +45,9 @@ async fn migrations_apply_cleanly() {
         "messages",
         "read_states",
     ] {
-        assert!(names.iter().any(|n| n == expected), "missing table {expected}, have {names:?}");
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing table {expected}, have {names:?}"
+        );
     }
 }

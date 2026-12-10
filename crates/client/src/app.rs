@@ -109,23 +109,37 @@ pub enum Msg {
     ChannelSelected(i64),
     SubmitLogin,
     SubmitRegister,
-    LoggedIn { token: String, user: UserPublic },
+    LoggedIn {
+        token: String,
+        user: UserPublic,
+    },
     LoginFailed(String),
     Ready(UserPublic, Vec<GuildInfo>),
     Incoming(ServerMessage),
     UnreadCounts(HashMap<i64, u32>),
     ComposerSubmitted(String),
     WsGone(String),
-    UpdateAvailable { version: String, download_url: Option<String> },
+    UpdateAvailable {
+        version: String,
+        download_url: Option<String>,
+    },
     DismissUpdate,
     OpenUpdateUrl,
 }
 
 #[derive(Debug, Clone)]
 pub enum Effect {
-    HttpLogin { username: String, password: String },
-    HttpRegister { username: String, password: String },
-    WsConnect { token: String },
+    HttpLogin {
+        username: String,
+        password: String,
+    },
+    HttpRegister {
+        username: String,
+        password: String,
+    },
+    WsConnect {
+        token: String,
+    },
     WsSend(ClientMessage),
     HttpUnread,
     /// Hand the URL to the OS (open in default browser); the runtime does it
@@ -249,8 +263,14 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
             app.status = Some(reason);
             None
         }
-        Msg::UpdateAvailable { version, download_url } => {
-            app.update = Some(UpdateInfo { version, download_url });
+        Msg::UpdateAvailable {
+            version,
+            download_url,
+        } => {
+            app.update = Some(UpdateInfo {
+                version,
+                download_url,
+            });
             None
         }
         Msg::DismissUpdate => {
@@ -304,14 +324,11 @@ fn incoming(app: &mut App, sm: ServerMessage) -> Option<Effect> {
             if !m.seen.insert(key) {
                 return None; // duplicate delivery — ignore
             }
-            m.messages
-                .entry(channel_id)
-                .or_default()
-                .push(ChatMessage {
-                    id,
-                    author,
-                    content,
-                });
+            m.messages.entry(channel_id).or_default().push(ChatMessage {
+                id,
+                author,
+                content,
+            });
             if m.active_channel == Some(channel_id) {
                 // Being viewed: keep any stale badge at zero.
                 if let Some(n) = m.unread.get_mut(&channel_id) {
@@ -386,7 +403,13 @@ mod tests {
         let mut app = App::default();
         let token = "tok".to_string();
         assert!(matches!(
-            update(&mut app, Msg::LoggedIn { token: token.clone(), user: me.clone() }),
+            update(
+                &mut app,
+                Msg::LoggedIn {
+                    token: token.clone(),
+                    user: me.clone()
+                }
+            ),
             Some(Effect::WsConnect { .. })
         ));
         assert!(update(&mut app, Msg::Ready(me, guilds)).is_some());
@@ -394,7 +417,13 @@ mod tests {
         app
     }
 
-    fn message(id: i64, channel_id: i64, author: UserPublic, content: &str, client_msg_id: Option<&str>) -> ServerMessage {
+    fn message(
+        id: i64,
+        channel_id: i64,
+        author: UserPublic,
+        content: &str,
+        client_msg_id: Option<&str>,
+    ) -> ServerMessage {
         ServerMessage::Message {
             id,
             channel_id,
@@ -439,7 +468,13 @@ mod tests {
     #[test]
     fn ready_populates_guilds_and_selects_first_text_channel() {
         let mut app = App::default();
-        update(&mut app, Msg::LoggedIn { token: "t".into(), user: user(1, "a") });
+        update(
+            &mut app,
+            Msg::LoggedIn {
+                token: "t".into(),
+                user: user(1, "a"),
+            },
+        );
         let effect = update(
             &mut app,
             Msg::Ready(user(1, "a"), guild_with_text(&[(11, "general")])),
@@ -448,7 +483,9 @@ mod tests {
         assert_eq!(m.guilds.len(), 1);
         assert_eq!(m.active_channel, Some(11));
         match effect {
-            Some(Effect::WsSend(ClientMessage::Read { channel_id, .. })) => assert_eq!(channel_id, 11),
+            Some(Effect::WsSend(ClientMessage::Read { channel_id, .. })) => {
+                assert_eq!(channel_id, 11)
+            }
             other => panic!("expected Read for the auto-selected channel, got {other:?}"),
         }
     }
@@ -460,7 +497,11 @@ mod tests {
         assert!(update(&mut app, Msg::Incoming(msg.clone())).is_none());
         assert!(update(&mut app, Msg::Incoming(msg)).is_none());
         let m = app.main().unwrap();
-        assert_eq!(m.messages[&7].len(), 1, "duplicate delivery must be ignored");
+        assert_eq!(
+            m.messages[&7].len(),
+            1,
+            "duplicate delivery must be ignored"
+        );
     }
 
     #[test]
@@ -483,12 +524,18 @@ mod tests {
 
     #[test]
     fn channel_selected_sends_read_and_clears_badge() {
-        let mut app = logged_in_app(user(1, "a"), guild_with_text(&[(7, "general"), (8, "random")]));
+        let mut app = logged_in_app(
+            user(1, "a"),
+            guild_with_text(&[(7, "general"), (8, "random")]),
+        );
         if let Screen::Main(m) = &mut app.screen {
             m.unread.insert(8, 3);
         }
         match update(&mut app, Msg::ChannelSelected(8)) {
-            Some(Effect::WsSend(ClientMessage::Read { channel_id, last_read_message_id })) => {
+            Some(Effect::WsSend(ClientMessage::Read {
+                channel_id,
+                last_read_message_id,
+            })) => {
                 assert_eq!(channel_id, 8);
                 assert_eq!(last_read_message_id, 0, "no local history yet");
             }
@@ -502,9 +549,15 @@ mod tests {
     fn read_effect_carries_the_latest_known_message_id() {
         let mut app = logged_in_app(user(1, "a"), guild_with_text(&[(7, "general")]));
         // A message in the *non-active* channel first (channel 8), then select it.
-        update(&mut app, Msg::Incoming(message(42, 8, user(2, "b"), "hi", None)));
+        update(
+            &mut app,
+            Msg::Incoming(message(42, 8, user(2, "b"), "hi", None)),
+        );
         match update(&mut app, Msg::ChannelSelected(8)) {
-            Some(Effect::WsSend(ClientMessage::Read { last_read_message_id, .. })) => {
+            Some(Effect::WsSend(ClientMessage::Read {
+                last_read_message_id,
+                ..
+            })) => {
                 assert_eq!(last_read_message_id, 42);
             }
             other => panic!("expected Read effect, got {other:?}"),
@@ -528,20 +581,34 @@ mod tests {
         let mut app = logged_in_app(user(1, "a"), guild_with_text(&[(7, "general")]));
         update(&mut app, Msg::ComposerChanged("hello".into()));
         match update(&mut app, Msg::ComposerSubmitted("  hello world  ".into())) {
-            Some(Effect::WsSend(ClientMessage::SendMessage { channel_id, content, client_msg_id })) => {
+            Some(Effect::WsSend(ClientMessage::SendMessage {
+                channel_id,
+                content,
+                client_msg_id,
+            })) => {
                 assert_eq!(channel_id, 7);
                 assert_eq!(content, "hello world", "trimmed");
                 assert_eq!(client_msg_id.len(), 36, "uuid v4 string");
             }
             other => panic!("expected SendMessage, got {other:?}"),
         }
-        assert_eq!(app.main().unwrap().composer, "", "composer cleared after submit");
+        assert_eq!(
+            app.main().unwrap().composer,
+            "",
+            "composer cleared after submit"
+        );
     }
 
     #[test]
     fn composer_without_channel_does_not_send() {
         let mut app = App::default();
-        update(&mut app, Msg::LoggedIn { token: "t".into(), user: user(1, "a") });
+        update(
+            &mut app,
+            Msg::LoggedIn {
+                token: "t".into(),
+                user: user(1, "a"),
+            },
+        );
         // No Ready yet → no active channel.
         assert!(update(&mut app, Msg::ComposerSubmitted("hi".into())).is_none());
     }
@@ -549,7 +616,10 @@ mod tests {
     #[test]
     fn should_notify_rules() {
         let msg = message(1, 7, user(2, "b"), "hey", None);
-        let typing = ServerMessage::Typing { user_id: 2, channel_id: 7 };
+        let typing = ServerMessage::Typing {
+            user_id: 2,
+            channel_id: 7,
+        };
         // Focused + active channel → quiet.
         assert!(!should_notify(&msg, Some(7), true));
         // Focused + other channel → notify.
@@ -560,7 +630,10 @@ mod tests {
         assert!(!should_notify(&typing, Some(8), false));
         assert!(!should_notify(&ServerMessage::Pong, None, false));
         assert!(!should_notify(
-            &ServerMessage::Error { code: "X".into(), message: "y".into() },
+            &ServerMessage::Error {
+                code: "X".into(),
+                message: "y".into()
+            },
             None,
             false,
         ));
@@ -569,8 +642,14 @@ mod tests {
     #[test]
     fn ws_gone_sets_status_without_losing_session() {
         let mut app = logged_in_app(user(1, "a"), guild_with_text(&[(7, "general")]));
-        update(&mut app, Msg::WsGone("connection lost — reconnecting".into()));
-        assert_eq!(app.status.as_deref(), Some("connection lost — reconnecting"));
+        update(
+            &mut app,
+            Msg::WsGone("connection lost — reconnecting".into()),
+        );
+        assert_eq!(
+            app.status.as_deref(),
+            Some("connection lost — reconnecting")
+        );
         assert!(app.main().is_some());
     }
 

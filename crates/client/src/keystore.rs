@@ -41,7 +41,9 @@ pub fn load_or_create_at(path: &Path) -> Result<IdentityKey, String> {
             .unwrap_or(0);
         let backup = path.with_file_name(format!(
             "{}.corrupt-{stamp}.json",
-            path.file_stem().and_then(|s| s.to_str()).unwrap_or("identity")
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("identity")
         ));
         let _ = std::fs::rename(path, backup);
     }

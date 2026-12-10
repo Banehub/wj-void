@@ -9,11 +9,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+  # Full suite with a real MySQL service container. Service containers are
+  # unreliable on GitHub's windows-latest runners ("Initialize containers"
+  # failures), so DB-backed tests run on ubuntu only.
+  test-ubuntu:
+    name: test (ubuntu)
+    runs-on: ubuntu-latest
     services:
       mysql:
         image: mysql:8.4
@@ -39,3 +40,15 @@ jobs:
         env:
           DATABASE_URL: mysql://root:voiddev@127.0.0.1:3306/void_test
           VOID_TEST_DATABASE_URL: mysql://root:voiddev@127.0.0.1:3306/void_test
+
+  # Windows coverage without a database: proves the client compiles and its
+  # unit tests pass on the target OS. Gated e2e tests skip themselves when
+  # VOID_TEST_DATABASE_URL is unset.
+  test-windows:
+    name: test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace

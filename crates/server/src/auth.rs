@@ -24,9 +24,10 @@ impl IntoResponse for AuthError {
             AuthError::InvalidPassword(m) => (StatusCode::BAD_REQUEST, (*m).to_string()),
             AuthError::InvalidPublicKey(m) => (StatusCode::BAD_REQUEST, (*m).to_string()),
             AuthError::UsernameTaken => (StatusCode::CONFLICT, "username is already taken".into()),
-            AuthError::BadCredentials => {
-                (StatusCode::UNAUTHORIZED, "invalid username or password".into())
-            }
+            AuthError::BadCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid username or password".into(),
+            ),
             AuthError::Internal(m) => {
                 tracing::error!("internal auth error: {m}");
                 (
@@ -173,13 +174,12 @@ pub async fn create_user(
         .execute(pool)
         .await
         .map_err(map_sqlx)?;
-    let row: UserRow = sqlx::query_as(
-        "SELECT id, username, avatar_url FROM users WHERE username = ?",
-    )
-    .bind(&username)
-    .fetch_one(pool)
-    .await
-    .map_err(map_sqlx)?;
+    let row: UserRow =
+        sqlx::query_as("SELECT id, username, avatar_url FROM users WHERE username = ?")
+            .bind(&username)
+            .fetch_one(pool)
+            .await
+            .map_err(map_sqlx)?;
     Ok(row.into())
 }
 
@@ -311,17 +311,13 @@ async fn default_guild_inner(
         }
     };
 
-    let channel_count: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM channels WHERE guild_id = ?")
-            .bind(guild_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(map_sqlx)?;
+    let channel_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM channels WHERE guild_id = ?")
+        .bind(guild_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(map_sqlx)?;
     if channel_count.0 == 0 {
-        for (name, kind, position) in [
-            ("general", "text", 0i64),
-            ("Voice Lounge", "voice", 1),
-        ] {
+        for (name, kind, position) in [("general", "text", 0i64), ("Voice Lounge", "voice", 1)] {
             sqlx::query(
                 "INSERT INTO channels (guild_id, name, kind, position) VALUES (?, ?, ?, ?)",
             )
@@ -408,7 +404,10 @@ mod tests {
         let digest = Sha256::digest(token.as_bytes());
         assert_eq!(
             token_hash,
-            digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         );
     }
 

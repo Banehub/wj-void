@@ -66,8 +66,15 @@ pub async fn run(
                     password: &password,
                     public_key: &identity.public_key,
                 };
-                auth_call(client.clone(), &base_url, "/api/login", &creds, &state, msg_tx.clone())
-                    .await;
+                auth_call(
+                    client.clone(),
+                    &base_url,
+                    "/api/login",
+                    &creds,
+                    &state,
+                    msg_tx.clone(),
+                )
+                .await;
             }
             Effect::HttpRegister { username, password } => {
                 let creds = AuthCreds {
@@ -110,9 +117,14 @@ pub async fn run(
                     // the envelope map to the WS task. Never falls back to
                     // plaintext: without a session or keys we surface an
                     // error instead of leaking content.
-                    let members =
-                        ensure_members(&client, &base_url, current_token.as_deref(), &state, channel_id)
-                            .await;
+                    let members = ensure_members(
+                        &client,
+                        &base_url,
+                        current_token.as_deref(),
+                        &state,
+                        channel_id,
+                    )
+                    .await;
                     let self_id = net_state(&state).user_id;
                     match self_id {
                         Some(uid) => {
@@ -127,16 +139,14 @@ pub async fn run(
                                 }
                                 Err(err) => {
                                     tracing::warn!("message encryption failed: {err}");
-                                    let _ = msg_tx.send(Msg::WsGone(
-                                        "could not encrypt this message".into(),
-                                    ));
+                                    let _ = msg_tx
+                                        .send(Msg::WsGone("could not encrypt this message".into()));
                                 }
                             }
                         }
                         None => {
-                            let _ = msg_tx.send(Msg::WsGone(
-                                "sign in before sending messages".into(),
-                            ));
+                            let _ =
+                                msg_tx.send(Msg::WsGone("sign in before sending messages".into()));
                         }
                     }
                 }
@@ -195,7 +205,9 @@ async fn ensure_members(
     };
     if !members.is_empty() {
         // Only cache successes; a failure retries on the next send.
-        net_state(state).member_keys.insert(channel_id, members.clone());
+        net_state(state)
+            .member_keys
+            .insert(channel_id, members.clone());
     }
     members
 }
@@ -248,10 +260,7 @@ async fn auth_call(
                         .unwrap_or("invalid username or password")
                         .to_string(),
                     429 => "too many attempts — wait a moment".to_string(),
-                    _ => body["error"]
-                        .as_str()
-                        .unwrap_or("server error")
-                        .to_string(),
+                    _ => body["error"].as_str().unwrap_or("server error").to_string(),
                 })
             }
         }
@@ -308,7 +317,8 @@ async fn ws_session(
 ) {
     let ws_url = format!(
         "{}/ws?token={}",
-        base.replace("http://", "ws://").replace("https://", "wss://"),
+        base.replace("http://", "ws://")
+            .replace("https://", "wss://"),
         token
     );
     let mut backoff = Duration::from_secs(1);

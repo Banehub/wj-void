@@ -241,7 +241,9 @@ async fn handle_client_message(
                     .await;
                 return true;
             }
-            match persist_and_broadcast(pool, state, user, channel_id, &content, &client_msg_id).await {
+            match persist_and_broadcast(pool, state, user, channel_id, &content, &client_msg_id)
+                .await
+            {
                 Ok(()) => {}
                 Err((code, message)) => {
                     let _ = socket
@@ -272,7 +274,10 @@ async fn handle_client_message(
             }
         }
         ClientMessage::Typing { channel_id } => {
-            for member in channel_member_ids(pool, channel_id).await.unwrap_or_default() {
+            for member in channel_member_ids(pool, channel_id)
+                .await
+                .unwrap_or_default()
+            {
                 if member != user.id {
                     state.registry.send_to(
                         member,
@@ -357,9 +362,12 @@ async fn persist_and_broadcast(
         client_msg_id: Some(client_msg_id.to_string()),
     };
     state.registry.broadcast_to_users(&members, msg.clone());
-    state.registry.send_to(user.id, ServerMessage::MessageAck {
-        client_msg_id: client_msg_id.into(),
-    });
+    state.registry.send_to(
+        user.id,
+        ServerMessage::MessageAck {
+            client_msg_id: client_msg_id.into(),
+        },
+    );
     Ok(())
 }
 
