@@ -5,7 +5,6 @@ mod net;
 mod stamps;
 #[allow(dead_code)]
 mod theme;
-#[allow(dead_code)]
 mod ui_state;
 mod update;
 
@@ -14,14 +13,17 @@ use std::sync::{Mutex, OnceLock};
 use futures_util::StreamExt;
 use iced::widget::operation;
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, text, text_input, Column, Id,
+    button, column, container, mouse_area, row, scrollable, stack, text, text_input, Column, Id,
 };
-use iced::{event::listen, window, Background, Border, Length, Shadow, Size, Subscription, Task};
+use iced::{
+    event::listen, keyboard, window, Background, Border, Length, Shadow, Size, Subscription, Task,
+};
 use shared::ServerMessage;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use app::{App, Effect, Msg, Screen};
+use ui_state::{DrawerState, TourProgress};
 
 /// The net bridge's inbound channel, installed once before the window opens
 /// and taken exactly once by the subscription builder below.
@@ -37,17 +39,59 @@ struct Void {
     /// Id of the message-group head currently hovered; drives timestamp
     /// visibility (hover reveals the group's UTC clock). `None` = nothing.
     hovered: Option<i64>,
+    /// Left-edge guild drawer visibility (edge hover / Ctrl+B / Esc).
+    drawer: DrawerState,
+    /// First-launch tour progress; loaded once at startup, persisted on finish.
+    tour: TourProgress,
 }
 
 impl Default for Void {
     fn default() -> Self {
         // Assume focused until told otherwise: iced may not emit an initial
         // Focused event, and a wrong `false` would spam notifications.
+        // The tour file is read once here — never in `view()`, which must stay
+        // free of I/O. A missing config dir degrades to "tour not done".
+        let tour = keystore::config_dir()
+            .map(|dir| TourProgress::load(&dir.join("ui-tour.json")))
+            .unwrap_or_default();
         Void {
             app: App::default(),
             focused: true,
             hovered: None,
+            drawer: DrawerState::default(),
+            tour,
         }
+    }
+}
+
+/// Number of first-launch tour cards.
+const TOUR_STEPS: u8 = 3;
+/// Tour card copy, in display order (design doc pins these strings).
+const TOUR_COPY: [&str; 3] = [
+    "Touch the left edge — or press Ctrl+B — to surface your servers.",
+    "Channels float up top; badges count what you've missed.",
+    "Type below. Enter sends.",
+];
+
+impl Void {
+    /// True while the first-launch tour should be showing: main screen, not
+    /// finished, and fewer cards seen than exist.
+    fn tour_visible(&self) -> bool {
+        matches!(self.app.screen, Screen::Main(_)) && !self.tour.done && self.tour.step < TOUR_STEPS
+    }
+}
+
+/// Advance the tour one card; on the last card, finish and persist so a
+/// returning user never sees it again. Best-effort save: a missing config
+/// dir just means the tour shows again next launch.
+fn advance_tour(tour: &mut TourProgress) {
+    if tour.step + 1 >= TOUR_STEPS {
+        tour.finish();
+        if let Some(dir) = keystore::config_dir() {
+            tour.save(&dir.join("ui-tour.json"));
+        }
+    } else {
+        tour.next();
     }
 }
 
@@ -60,6 +104,19 @@ enum Message {
     SubmitComposer,
     Focused,
     Unfocused,
+    /// Mouse entered/left the left-edge hot zone (true = enter).
+    DrawerPeek(bool),
+    /// Click inside the drawer strip: pins it open.
+    DrawerClick,
+    /// Ctrl+B pressed: toggles the drawer between pinned and hidden.
+    Hotkey,
+    /// Esc pressed: hides the drawer unconditionally.
+    Escape,
+    /// Tour overlay advanced by click; the final step finishes + saves.
+    TourAdvance,
+    /// Enter key pressed anywhere: advances the tour while it is showing,
+    /// otherwise ignored (a focused text input submits itself independently).
+    EnterPressed,
     /// Mouse entered/left a message group's header row.
     RowHovered(Option<i64>),
 }
@@ -106,6 +163,26 @@ fn subscriptions(_state: &Void) -> Subscription<Message> {
         listen().filter_map(|event| match event {
             iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
             iced::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                match key {
+                    // Ctrl+B pins/unpins the drawer; the modifier check keeps
+                    // plain "b" typing in the composer unaffected.
+                    keyboard::Key::Character(c)
+                        if modifiers.control() && c.eq_ignore_ascii_case("b") =>
+                    {
+                        Some(Message::Hotkey)
+                    }
+                    keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
+                    // Enter is emitted unconditionally because iced's
+                    // `filter_map` demands a non-capturing ('static) closure;
+                    // `update()` decides whether it advances the tour or is
+                    // ignored (a focused text input submits itself anyway).
+                    keyboard::Key::Named(keyboard::key::Named::Enter) => {
+                        Some(Message::EnterPressed)
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         }),
         net_subscription(),
@@ -139,6 +216,38 @@ fn update(state: &mut Void, message: Message) -> Task<Message> {
         }
         Message::RowHovered(id) => {
             state.hovered = id;
+            Task::none()
+        }
+        Message::DrawerPeek(entering) => {
+            state.drawer = if entering {
+                state.drawer.edge_enter()
+            } else {
+                state.drawer.edge_leave()
+            };
+            Task::none()
+        }
+        Message::DrawerClick => {
+            state.drawer = state.drawer.click();
+            Task::none()
+        }
+        Message::Hotkey => {
+            state.drawer = state.drawer.hotkey();
+            Task::none()
+        }
+        Message::Escape => {
+            state.drawer = state.drawer.escape();
+            Task::none()
+        }
+        Message::TourAdvance => {
+            advance_tour(&mut state.tour);
+            Task::none()
+        }
+        Message::EnterPressed => {
+            // Only the tour consumes Enter globally; everything else belongs
+            // to whichever text input has focus.
+            if state.tour_visible() {
+                advance_tour(&mut state.tour);
+            }
             Task::none()
         }
         Message::SubmitComposer => {
@@ -206,9 +315,17 @@ fn dispatch_effect(effect: Effect) {
 }
 
 fn view(state: &Void) -> iced::widget::Container<'_, Message> {
-    let body: Column<Message> = match &state.app.screen {
-        Screen::Login(m) => login_view(m),
-        Screen::Main(m) => main_view(m, state.app.ws_live, state.hovered),
+    let body: iced::Element<Message> = match &state.app.screen {
+        Screen::Login(m) => login_view(m).into(),
+        Screen::Main(m) => {
+            // The tour only shows on the main screen and never once finished.
+            let tour_step = if state.tour_visible() {
+                Some(state.tour.step)
+            } else {
+                None
+            };
+            main_view(m, state.app.ws_live, state.hovered, state.drawer, tour_step).into()
+        }
     };
     let status = match &state.app.status {
         Some(s) => text(s.clone()).size(12).color(theme::MUTED),
@@ -362,7 +479,19 @@ fn pill_button_style(
 /// plus GAP so every body line aligns under the first one's content.
 const ORB_SIZE: f32 = 28.0;
 
-fn main_view(m: &app::MainModel, ws_live: bool, hovered: Option<i64>) -> Column<'_, Message> {
+/// Width of the invisible left-edge hot zone while the drawer is hidden —
+/// the design doc's 64 px hover strip.
+const EDGE_ZONE: f32 = 64.0;
+/// Width of the surfaced guild-drawer panel.
+const DRAWER_W: f32 = 220.0;
+
+fn main_view<'a>(
+    m: &'a app::MainModel,
+    ws_live: bool,
+    hovered: Option<i64>,
+    drawer: DrawerState,
+    tour_step: Option<u8>,
+) -> iced::widget::Stack<'a, Message> {
     // ── Floating chip row: guild orbs, channel pills, status orb ──
     let active_guild = m.active_guild.or_else(|| {
         m.active_channel.and_then(|id| {
@@ -433,7 +562,7 @@ fn main_view(m: &app::MainModel, ws_live: bool, hovered: Option<i64>) -> Column<
     .center_x(Length::Fill)
     .padding(theme::GAP);
 
-    column![
+    let base = column![
         container(chips).center_x(Length::Fill).padding(theme::GAP),
         container(
             scrollable(messages)
@@ -445,7 +574,147 @@ fn main_view(m: &app::MainModel, ws_live: bool, hovered: Option<i64>) -> Column<
         .height(Length::Fill),
         composer,
     ]
-    .height(Length::Fill)
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    // The drawer strip rides in normal flow at the left edge; the tour (when
+    // showing) is the only stacked layer above everything else.
+    let body = row![drawer_strip(drawer, m), base].height(Length::Fill);
+    let layers: Vec<iced::Element<'a, Message>> = match tour_step {
+        None => vec![body.into()],
+        Some(step) => vec![body.into(), tour_overlay(step).into()],
+    };
+    stack(layers).width(Length::Fill).height(Length::Fill)
+}
+
+/// The left-edge strip. Hidden: an invisible [`EDGE_ZONE`]-wide hover hot
+/// zone carrying the 3 px ACCENT hairline affordance at the window edge.
+/// Surfaced (peeking or pinned): the guild drawer panel — RAIL background,
+/// rounded corners (the left pair sits off-window, so only the right reads),
+/// guild orbs with names. Any press inside pins it open.
+///
+/// The tentacle-curl sprite belongs at this panel's bottom once Task 1's
+/// PNGs land (`art::TENTACLE_CURL`); skipped meanwhile, per the deferred-
+/// sprites ruling.
+fn drawer_strip<'a>(
+    drawer: DrawerState,
+    m: &'a app::MainModel,
+) -> iced::widget::MouseArea<'a, Message> {
+    let open = drawer != DrawerState::Hidden;
+    let zone = if open { DRAWER_W } else { EDGE_ZONE };
+    // MouseArea has no size setters of its own — the wrapped container does.
+    let content = if open {
+        container(drawer_panel(m))
+            .width(Length::Fixed(DRAWER_W))
+            .height(Length::Fill)
+            .style(move |_theme: &iced::Theme| container::Style {
+                background: Some(Background::Color(theme::RAIL)),
+                border: Border {
+                    radius: 12.0.into(),
+                    width: 0.0,
+                    color: iced::Color::TRANSPARENT,
+                },
+                ..Default::default()
+            })
+    } else {
+        // Row packs children from the left edge deterministically, so the
+        // hairline hugs x=0 while the rest of the zone stays an invisible
+        // hover target. Wrapped in a container so both branches share one
+        // type for `mouse_area`.
+        container(row![container(column![])
+            .width(Length::Fixed(3.0))
+            .height(Length::Fill)
+            .style(panel_style(theme::ACCENT))])
+        .width(Length::Fixed(zone))
+        .height(Length::Fill)
+    };
+    mouse_area(content)
+        .on_enter(Message::DrawerPeek(true))
+        .on_exit(Message::DrawerPeek(false))
+        .on_press(Message::DrawerClick)
+}
+
+/// The surfaced drawer's contents: one orb+name row per guild. Selecting a
+/// guild does not change drawer state — Esc/Ctrl+B/close-on-leave own that.
+fn drawer_panel<'a>(m: &'a app::MainModel) -> Column<'a, Message> {
+    let mut col = column![]
+        .spacing(theme::GAP / 2.0)
+        .padding(theme::GAP)
+        .width(Length::Fill)
+        .height(Length::Fill);
+    for g in &m.guilds {
+        col = col.push(
+            button(
+                row![
+                    orb_circle(
+                        &initials(&g.name),
+                        theme::orb_color(g.id),
+                        32.0,
+                        m.active_guild == Some(g.id),
+                    ),
+                    text(g.name.clone()).color(theme::TEXT).size(14),
+                ]
+                .spacing(theme::GAP)
+                .align_y(iced::Alignment::Center),
+            )
+            .on_press(Message::Net(Msg::GuildSelected(g.id)))
+            .style(neutral_button_style)
+            .padding(theme::GAP / 2.0),
+        );
+    }
+    col
+}
+
+/// One first-launch tour card: dimmed full-screen backdrop, centered copy,
+/// click anywhere to advance. Rendered as the top stack layer while showing.
+fn tour_overlay(step: u8) -> iced::widget::MouseArea<'static, Message> {
+    let copy = TOUR_COPY[usize::from(step).min(TOUR_COPY.len() - 1)];
+    let card = container(
+        column![
+            text(format!("{} of {}", step + 1, TOUR_COPY.len()))
+                .color(theme::DIM)
+                .size(12),
+            text(copy).color(theme::TEXT).size(16),
+            text("click or press Enter").color(theme::DIM).size(12),
+        ]
+        .spacing(theme::GAP)
+        .padding(theme::GAP * 2.0)
+        .width(Length::Fixed(420.0)),
+    )
+    .style(move |_theme: &iced::Theme| container::Style {
+        background: Some(Background::Color(theme::SURFACE)),
+        border: Border {
+            radius: 12.0.into(),
+            width: 1.0,
+            color: theme::ACCENT,
+        },
+        ..Default::default()
+    });
+    // Same centering pattern as the login screen: a Fill-sized outer
+    // container whose inner container centers the card both ways. Column has
+    // no `align_y` in iced 0.14, so vertical centering rides on the
+    // container's `center_y`.
+    mouse_area(
+        container(
+            column![container(card)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme: &iced::Theme| container::Style {
+            background: Some(Background::Color(iced::Color::from_rgba(
+                theme::BACKGROUND.r,
+                theme::BACKGROUND.g,
+                theme::BACKGROUND.b,
+                0.75,
+            ))),
+            ..Default::default()
+        }),
+    )
+    .on_press(Message::TourAdvance)
 }
 
 /// Flat panel backdrop: `Container` has no `.color()` in iced 0.14 — the
