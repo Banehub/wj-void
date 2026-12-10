@@ -6,6 +6,8 @@ pub struct Config {
     pub database_url: Option<String>,
     pub session_ttl_days: u32,
     pub rate_limit_max: u32,
+    /// Server-to-client ping interval; overridable for tests.
+    pub heartbeat_secs: u64,
 }
 
 impl Config {
@@ -23,6 +25,10 @@ impl Config {
             database_url: get("DATABASE_URL").map(|v| v.to_string()),
             session_ttl_days: parse_u32("SESSION_TTL_DAYS", 30),
             rate_limit_max: parse_u32("RATE_LIMIT_MAX", 30),
+            heartbeat_secs: get("VOID_HEARTBEAT_SECS")
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(shared::HEARTBEAT_INTERVAL_SECS),
         }
     }
 

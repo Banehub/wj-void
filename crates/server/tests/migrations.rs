@@ -26,8 +26,11 @@ async fn migrations_apply_cleanly() {
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
+    // MySQL 8 reports information_schema strings as VARBINARY on the wire;
+    // CONVERT makes them decode cleanly into String.
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()",
+        "SELECT CONVERT(table_name USING utf8mb4) FROM information_schema.tables \
+         WHERE table_schema = DATABASE()",
     )
     .fetch_all(&pool)
     .await

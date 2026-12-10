@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             config,
             pool,
             limiter,
+            registry: Arc::new(void_server::ws::ConnRegistry::default()),
         }),
     )
     .await?;

@@ -14,6 +14,7 @@ pub struct AppState {
     pub config: crate::config::Config,
     pub pool: Option<sqlx::MySqlPool>,
     pub limiter: Arc<RateLimiter>,
+    pub registry: Arc<crate::ws::ConnRegistry>,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -22,7 +23,71 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/register", post(register))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/unread", get(unread))
+        .route("/ws", get(crate::ws::ws_handler))
         .with_state(state)
+}
+
+/// Per-channel unread counts for the bearer's memberships. A message counts
+/// as unread when it was written by someone else and its id is newer than
+/// the requester's last read marker in that channel.
+async fn unread(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(token) = bearer_token(&headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "missing bearer token" })),
+        )
+            .into_response();
+    };
+    let Some(pool) = &state.pool else {
+        return no_database();
+    };
+    let Some(user) = auth::resolve_session(pool, &token).await else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "invalid or expired session" })),
+        )
+            .into_response();
+    };
+
+    #[derive(sqlx::FromRow)]
+    struct CountRow {
+        channel_id: i64,
+        cnt: i64,
+    }
+    let rows: Result<Vec<CountRow>, sqlx::Error> = sqlx::query_as(
+        "SELECT c.id AS channel_id, COUNT(m.id) AS cnt \
+         FROM channels c \
+         JOIN guild_memberships gm ON gm.guild_id = c.guild_id AND gm.user_id = ? \
+         LEFT JOIN read_states rs ON rs.channel_id = c.id AND rs.user_id = ? \
+         LEFT JOIN messages m ON m.channel_id = c.id \
+             AND m.author_id != ? AND m.deleted = 0 \
+             AND m.id > COALESCE(rs.last_read_message_id, 0) \
+         GROUP BY c.id",
+    )
+    .bind(user.id)
+    .bind(user.id)
+    .bind(user.id)
+    .fetch_all(pool)
+    .await;
+
+    match rows {
+        Ok(rows) => {
+            let map: serde_json::Map<String, serde_json::Value> = rows
+                .into_iter()
+                .map(|r| (r.channel_id.to_string(), serde_json::json!(r.cnt)))
+                .collect();
+            Json(serde_json::Value::Object(map)).into_response()
+        }
+        Err(err) => {
+            tracing::error!("unread query failed: {err}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "internal error" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
@@ -165,6 +230,7 @@ mod tests {
             config: crate::config::Config::from_map(&HashMap::new()),
             pool: None,
             limiter: Arc::new(RateLimiter::new(30, Duration::from_secs(600))),
+            registry: Arc::new(crate::ws::ConnRegistry::default()),
         }
     }
 

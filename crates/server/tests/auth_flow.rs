@@ -15,13 +15,19 @@ use void_server::{app::AppState, auth, config::Config, ratelimit::RateLimiter};
 
 async fn maybe_pool() -> Option<sqlx::MySqlPool> {
     match std::env::var("VOID_TEST_DATABASE_URL") {
-        Ok(url) if !url.trim().is_empty() => Some(
-            sqlx::mysql::MySqlPoolOptions::new()
+        Ok(url) if !url.trim().is_empty() => {
+            let pool = sqlx::mysql::MySqlPoolOptions::new()
                 .max_connections(3)
                 .connect(&url)
                 .await
-                .expect("connect to test database"),
-        ),
+                .expect("connect to test database");
+            // Migrations are lock-guarded, so parallel suites racing here is safe.
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .expect("apply migrations");
+            Some(pool)
+        }
         _ => {
             eprintln!("SKIP: VOID_TEST_DATABASE_URL unset");
             None
@@ -40,6 +46,7 @@ fn state_with(pool: Option<sqlx::MySqlPool>, max_attempts: u32) -> AppState {
         config: Config::from_map(&map),
         pool,
         limiter: Arc::new(RateLimiter::new(max_attempts, Duration::from_secs(600))),
+        registry: Arc::new(void_server::ws::ConnRegistry::default()),
     }
 }
 

@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use sha2::{Digest, Sha256};
-use shared::UserPublic;
+use shared::{ChannelInfo, GuildInfo, UserPublic};
 use sqlx::MySqlPool;
 
 #[derive(Debug)]
@@ -110,11 +110,16 @@ impl From<UserRow> for UserPublic {
 }
 
 fn map_sqlx(err: sqlx::Error) -> AuthError {
-    match &err {
-        sqlx::Error::Database(db) if db.code().as_deref() == Some("1062") => {
-            AuthError::UsernameTaken
-        }
-        other => AuthError::Internal(other.to_string()),
+    // sqlx's DatabaseError::code() yields the SQLSTATE ("23000"), while the
+    // granular MySQL number lives behind ErrorKind — use the kind mapping.
+    let unique = err
+        .as_database_error()
+        .map(|e| e.kind() == sqlx::error::ErrorKind::UniqueViolation)
+        .unwrap_or(false);
+    if unique {
+        AuthError::UsernameTaken
+    } else {
+        AuthError::Internal(err.to_string())
     }
 }
 
@@ -198,6 +203,128 @@ pub async fn logout(pool: &MySqlPool, token: &str) -> Result<(), AuthError> {
         .await
         .map_err(map_sqlx)?;
     Ok(())
+}
+
+/// Returns the guilds the user belongs to. New users join the single shared
+/// "Welcome" guild (created on first use) so the whole friend group lands in
+/// one server; a session lock keeps concurrent first logins from forking it.
+pub async fn ensure_default_guild(
+    pool: &MySqlPool,
+    user_id: i64,
+) -> Result<Vec<GuildInfo>, AuthError> {
+    // MySQL user locks are per-session, so every step below shares one connection.
+    let mut conn = pool.acquire().await.map_err(map_sqlx)?;
+    sqlx::query("SELECT GET_LOCK('void_default_guild', 10)")
+        .execute(&mut *conn)
+        .await
+        .map_err(map_sqlx)?;
+    let outcome = default_guild_inner(&mut conn, user_id).await;
+    let _ = sqlx::query("SELECT RELEASE_LOCK('void_default_guild')")
+        .execute(&mut *conn)
+        .await;
+    outcome
+}
+
+async fn default_guild_inner(
+    conn: &mut sqlx::mysql::MySqlConnection,
+    user_id: i64,
+) -> Result<Vec<GuildInfo>, AuthError> {
+    #[derive(sqlx::FromRow)]
+    struct GuildRow {
+        id: i64,
+        name: String,
+    }
+    let existing: Option<GuildRow> = sqlx::query_as(
+        "SELECT g.id, g.name FROM guilds g \
+         JOIN guild_memberships gm ON gm.guild_id = g.id \
+         WHERE gm.user_id = ? ORDER BY g.id LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_sqlx)?;
+
+    let (guild_id, guild_name) = match existing {
+        Some(row) => (row.id, row.name),
+        None => {
+            // Join the oldest guild, creating one only when none exists yet.
+            let oldest: Option<GuildRow> =
+                sqlx::query_as("SELECT id, name FROM guilds ORDER BY id LIMIT 1")
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(map_sqlx)?;
+            let gid = match oldest {
+                Some(row) => row.id,
+                None => {
+                    let result =
+                        sqlx::query("INSERT INTO guilds (name, owner_id) VALUES ('Welcome', ?)")
+                            .bind(user_id)
+                            .execute(&mut *conn)
+                            .await
+                            .map_err(map_sqlx)?;
+                    result.last_insert_id() as i64
+                }
+            };
+            sqlx::query("INSERT INTO guild_memberships (guild_id, user_id) VALUES (?, ?)")
+                .bind(gid)
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(map_sqlx)?;
+            (gid, "Welcome".to_string())
+        }
+    };
+
+    let channel_count: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM channels WHERE guild_id = ?")
+            .bind(guild_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(map_sqlx)?;
+    if channel_count.0 == 0 {
+        for (name, kind, position) in [
+            ("general", "text", 0i64),
+            ("Voice Lounge", "voice", 1),
+        ] {
+            sqlx::query(
+                "INSERT INTO channels (guild_id, name, kind, position) VALUES (?, ?, ?, ?)",
+            )
+            .bind(guild_id)
+            .bind(name)
+            .bind(kind)
+            .bind(position)
+            .execute(&mut *conn)
+            .await
+            .map_err(map_sqlx)?;
+        }
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ChannelRow {
+        id: i64,
+        name: String,
+        kind: String,
+    }
+    let channels: Vec<ChannelRow> = sqlx::query_as(
+        "SELECT id, name, kind FROM channels WHERE guild_id = ? ORDER BY position, id",
+    )
+    .bind(guild_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_sqlx)?;
+
+    Ok(vec![GuildInfo {
+        id: guild_id,
+        name: guild_name,
+        channels: channels
+            .into_iter()
+            .map(|c| ChannelInfo {
+                id: c.id,
+                name: c.name,
+                kind: c.kind,
+            })
+            .collect(),
+    }])
 }
 
 /// Returns the user behind a valid, unexpired session token, if any.
