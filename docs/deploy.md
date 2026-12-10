@@ -28,10 +28,26 @@ cat /opt/void/deployed-sha                  # what's running
 curl -s localhost:8790/healthz              # liveness
 ```
 
-Client releases (desktop installers) are separate: pushing a version tag
-(`v0.1.0`) triggers the Release workflow, which attaches MSI/zip/tar.xz
-artifacts to a GitHub Release; clients surface an "Update ready" banner
-from `GET /api/version`.
+## For collaborators — how to cut a client release
+
+One command from a clean checkout of `main`:
+
+```powershell
+.\scripts\release.ps1 patch     # or: minor, major, or an explicit 0.2.0
+```
+
+```sh
+./scripts/release.sh patch      # macOS/Linux equivalent
+```
+
+It bumps the workspace version, commits, tags `v<X.Y.Z>`, and pushes
+`main`, `main:deploy` (server redeploys within ~2 min → older clients then
+show the "Update ready" banner) and the tag (GitHub builds MSI/zip/tar.xz
+installers in ~5–15 min). The VPS mirrors every new release into
+**https://void.devcrafthouse.com/downloads/** within ~5 min via
+`release-sync.timer`, so friends never need a GitHub account — even once
+the repo goes private (put a fine-grained PAT with *Contents: Read* in
+`/etc/void/releases.env` as `GITHUB_TOKEN=...` on the box at that point).
 
 ---
 
@@ -127,6 +143,10 @@ interval.
 
 - Cloudflare's free tier proxies HTTP/WebSocket only — coturn (voice) needs a
   DNS-only record; see `crates/server/deploy/coturn.example.conf`.
-- First client release: tag `v0.1.0` on GitHub; the Release workflow attaches
-  MSI/zip/tar.xz artifacts. Point `VOID_DOWNLOAD_URL` (in `/etc/void/deploy.env`)
-  at wherever you want clients sent.
+- Client installers are served from our own domain: nginx exposes
+  `/opt/void/downloads/` (an autoindex symlink) at
+  `https://void.devcrafthouse.com/downloads/`, kept fresh by
+  `release-sync.timer` → `/opt/void/scripts/release-sync.sh`.
+  `VOID_DOWNLOAD_URL=https://void.devcrafthouse.com/downloads/` is set in
+  `/etc/void/deploy.env`, so the banner's Download button points there.
+  Until the first release is tagged, `/downloads/` 404s — that's expected.
