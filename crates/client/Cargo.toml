@@ -18,7 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 shared = { path = "../shared" }
-iced = "0.14"
+iced = { version = "0.14", features = ["image"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 tokio-tungstenite = "0.26"
 futures-util = "0.3"
@@ -32,3 +32,6 @@ semver = "1"
 open = "5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

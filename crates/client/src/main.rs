@@ -1,4 +1,5 @@
 mod app;
+mod art;
 mod grouping;
 mod keystore;
 mod net;
@@ -365,7 +366,7 @@ fn update_banner(info: &app::UpdateInfo) -> iced::widget::Container<'_, Message>
         .padding(theme::GAP)
 }
 
-fn login_view(m: &app::LoginModel) -> Column<'_, Message> {
+fn login_view(m: &app::LoginModel) -> iced::widget::Stack<'_, Message> {
     let wordmark = text("THE VOID")
         .font_maybe(theme::display_font())
         .color(theme::ACCENT_BRIGHT)
@@ -396,6 +397,7 @@ fn login_view(m: &app::LoginModel) -> Column<'_, Message> {
     .spacing(theme::GAP);
 
     let form = column![
+        art::login_hero().width(220.0).height(220.0),
         wordmark,
         text("Sign in to continue").color(theme::MUTED).size(14),
         username,
@@ -405,13 +407,36 @@ fn login_view(m: &app::LoginModel) -> Column<'_, Message> {
     .spacing(theme::GAP * 2.0)
     .width(Length::Fixed(380.0));
 
-    // Centered both ways; `horizontal_space`/`vertical_space` don't exist in
-    // iced 0.14, so the container does the centering instead. The login hero
-    // sprite slots in above the wordmark once Task 1's PNGs land.
-    column![container(form)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)]
-    .height(Length::Fill)
+    // Three stack layers: starfield backdrop, centered form, then the
+    // low-opacity tentacle curl anchored in the bottom-left corner.
+    // `horizontal_space`/`vertical_space` don't exist in iced 0.14, so the
+    // containers do the centering/corner anchoring instead.
+    let backdrop = art::starfield().width(Length::Fill).height(Length::Fill);
+    let corner = container(
+        column![
+            iced::widget::space::vertical().height(Length::Fill),
+            art::tentacle_curl()
+                .width(150.0)
+                .height(150.0)
+                .opacity(0.35f32),
+        ]
+        .padding(iced::Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: theme::GAP * 2.0,
+            left: theme::GAP * 2.0,
+        }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill);
+    stack(vec![
+        backdrop.into(),
+        container(form)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
+        corner.into(),
+    ])
 }
 
 /// Pill text input: SURFACE fill with a DIM border that brightens to
@@ -529,17 +554,29 @@ fn main_view<'a>(
     chips = chips.push(status_orb(ws_live));
 
     // ── Centered message column: grouped runs, hover-revealed timestamps ──
-    let messages = match m.active_channel {
-        None => column![text("Select a channel").color(theme::DIM).size(14)],
+    let messages: iced::Element<Message> = match m.active_channel {
+        None => column![text("Select a channel").color(theme::DIM).size(14)].into(),
         Some(id) => match m.messages.get(&id) {
             Some(list) if !list.is_empty() => Column::with_children(
                 grouping::MessageGroups::new(list).map(|g| message_group(g, hovered).into()),
             )
             .spacing(theme::GAP * 1.5)
-            .padding(theme::GAP),
-            _ => column![text("nothing here yet — the void waits")
-                .color(theme::DIM)
-                .size(14)],
+            .padding(theme::GAP)
+            .into(),
+            // Empty channel: the eye watches from center, above the dim line.
+            _ => container(
+                column![
+                    art::eye_open().width(200.0).height(113.0),
+                    text("nothing here yet — the void waits")
+                        .color(theme::DIM)
+                        .size(14),
+                ]
+                .spacing(theme::GAP * 2.0)
+                .align_x(iced::Alignment::Center),
+            )
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
         },
     };
 
@@ -577,13 +614,31 @@ fn main_view<'a>(
     .width(Length::Fill)
     .height(Length::Fill);
 
-    // The drawer strip rides in normal flow at the left edge; the tour (when
-    // showing) is the only stacked layer above everything else.
+    // The drawer strip rides in normal flow at the left edge; the corner
+    // curl and the tour (when showing) ride as stacked layers above it.
     let body = row![drawer_strip(drawer, m), base].height(Length::Fill);
-    let layers: Vec<iced::Element<'a, Message>> = match tour_step {
-        None => vec![body.into()],
-        Some(step) => vec![body.into(), tour_overlay(step).into()],
-    };
+    let corner = container(
+        row![
+            iced::widget::space::horizontal().width(Length::Fill),
+            art::tentacle_curl()
+                .width(170.0)
+                .height(170.0)
+                .opacity(0.30f32),
+        ]
+        .align_y(iced::Alignment::End)
+        .padding(iced::Padding {
+            top: 0.0,
+            right: theme::GAP * 2.0,
+            bottom: theme::GAP * 2.0,
+            left: 0.0,
+        }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let mut layers: Vec<iced::Element<'a, Message>> = vec![body.into(), corner.into()];
+    if let Some(step) = tour_step {
+        layers.push(tour_overlay(step).into());
+    }
     stack(layers).width(Length::Fill).height(Length::Fill)
 }
 
@@ -593,9 +648,8 @@ fn main_view<'a>(
 /// rounded corners (the left pair sits off-window, so only the right reads),
 /// guild orbs with names. Any press inside pins it open.
 ///
-/// The tentacle-curl sprite belongs at this panel's bottom once Task 1's
-/// PNGs land (`art::TENTACLE_CURL`); skipped meanwhile, per the deferred-
-/// sprites ruling.
+/// The surfaced panel carries the tentacle-curl sprite at its bottom (see
+/// [`drawer_panel`]).
 fn drawer_strip<'a>(
     drawer: DrawerState,
     m: &'a app::MainModel,
@@ -662,6 +716,14 @@ fn drawer_panel<'a>(m: &'a app::MainModel) -> Column<'a, Message> {
             .padding(theme::GAP / 2.0),
         );
     }
+    // The curl curls up from the panel's bottom edge, tip toward the orbs.
+    col = col.push(iced::widget::space::vertical().height(Length::Fill));
+    col = col.push(
+        art::tentacle_curl()
+            .width(DRAWER_W - theme::GAP * 2.0)
+            .height(DRAWER_W - theme::GAP * 2.0)
+            .opacity(0.5f32),
+    );
     col
 }
 
