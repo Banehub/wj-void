@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-discord-replacement-design.md`
 
-**Execution status (2026-12-10):** Tasks 1–6 complete and verified (`cargo test --workspace` green incl. all DB-gated suites against a real MySQL 8.4 in Docker, clippy `-D warnings` clean, server binary smoke-tested end-to-end: healthz + register over HTTP). Task 9's push done to the pre-existing origin `Banehub/wj-void`. Tasks 7, 8 and 10 remain, then the E2EE crypto layer last. Open owner decision: E2EE sequencing (phase-1 core vs immediate phase 1.5) — message content is already opaque ciphertext-ready strings, so either answer works without migration. Note: new users now join a single shared "Welcome" guild (session-lock guarded) so the friend group lands together; per-user guilds would have made cross-user chat impossible.
+**Execution status (2026-12-10):** Tasks 1–7 complete and verified (`cargo test --workspace` green — 48 tests incl. all DB-gated suites against a real MySQL 8.4 in Docker, clippy `-D warnings` clean workspace-wide; client GUI binary launches and stays alive against the running server — interactive click-through still pending a human at the keyboard). Task 9's push done to the pre-existing origin `Banehub/wj-void`. Tasks 8 and 10 remain, then the E2EE crypto layer last. Open owner decision: E2EE sequencing (phase-1 core vs immediate phase 1.5) — message content is already opaque ciphertext-ready strings, so either answer works without migration. Note: new users now join a single shared "Welcome" guild (session-lock guarded) so the friend group lands together; per-user guilds would have made cross-user chat impossible.
 
 ## Global Constraints
 
