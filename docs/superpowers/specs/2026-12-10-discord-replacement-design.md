@@ -5,7 +5,7 @@ Status: Draft, pending owner approval
 
 ## Intent and why
 
-Build a Discord replacement that the owner and his friends use daily, then slowly release publicly as a "no bullshit" competitor to Discord. The core pitch: **fast, lightweight, native desktop apps** (tens of MB RAM, not hundreds), self-hosted on infrastructure the owner controls, with no Electron/webview bloat anywhere in the stack.
+Build **The Void** — a Discord replacement that the owner and his friends use daily, then slowly release publicly as a "no bullshit" competitor to Discord. The core pitch: **fast, lightweight, native desktop apps** (tens of MB RAM, not hundreds), self-hosted on infrastructure the owner controls, with no Electron/webview bloat anywhere in the stack.
 
 Everything is written in Rust: server, client, protocol.
 
@@ -26,6 +26,8 @@ Everything is written in Rust: server, client, protocol.
 - No bots API, payments/monetization, or Nitro-style features in v1.
 - No multi-region or multi-server scaling in v1 — one box, done well.
 - DMs are deferred until after public launch readiness (not in phases 0–3; revisit in phase 4+).
+- No push delivery while the app is closed: desktop notifications fire only while it runs — this stack has no push service. Revisit with a relay post-launch if it hurts.
+- No application-layer end-to-end encryption for text in v1: transport TLS plus WebRTC's built-in DTLS-SRTP (voice/video media is encrypted by design); self-hosting provides data sovereignty. Ratchet-based E2EE stays possible later because envelopes are versioned, but live history would not retroactively encrypt. *(Owner may veto before approval.)*
 
 ## Anti-goals (would make this a failure)
 
@@ -67,7 +69,7 @@ Cargo workspace with three crates:
 - **Attachments:** stored on local disk under a dedicated directory with per-message size caps (proposal: 8 MB default, builder may tune). Disk is finite (65 GB shared box) — caps and later cleanup are mandatory, not optional. Object storage is a later option.
 - **Voice/video topology:** WebRTC. Phase 1–3 use peer-to-peer mesh within a voice channel (practical up to ~6–8 participants); screenshare is an additional video track. A proper SFU is a later phase, as a separate component, when public scale demands it.
 - **NAT traversal:** coturn deployed on the VPS (UDP relay range, e.g. 49152–49999 or narrower; auth via short-lived credentials issued by our server). TURN/TLS fallback for hostile networks.
-- **Domain & TLS:** served on a subdomain of `devcrafthouse.com` behind Cloudflare (owner has a CF API key; exact subdomain pending the app name — placeholder `app.devcrafthouse.com`). HTTP/WebSocket traffic goes through the Cloudflare proxy (orange cloud): it absorbs bandwidth (critical for the shared-box constraint) and can cache attachments. WebSocket keepalive pings must stay under Cloudflare's idle timeout (~100 s) — use a ≤30 s ping interval. Origin TLS via Cloudflare origin certificate or certbot.
+- **Domain & TLS:** served on `void.devcrafthouse.com` behind Cloudflare (owner has a CF API key; subdomain follows the app name, The Void). HTTP/WebSocket traffic goes through the Cloudflare proxy (orange cloud): it absorbs bandwidth (critical for the shared-box constraint) and can cache attachments. WebSocket keepalive pings must stay under Cloudflare's idle timeout (~100 s) — use a ≤30 s ping interval. Origin TLS via Cloudflare origin certificate or certbot.
 - **TURN exposure:** Cloudflare's free proxy does not carry raw UDP, so coturn gets its own DNS-only (grey-cloud) A record with dedicated UDP/TCP relay ports pointed directly at the VPS. Revisit if CF Spectrum or a managed TURN service becomes viable at public scale.
 - **Deployment:** systemd service, resource-capped (systemd `MemoryMax`), log to journald. **Nightly mysqldump backup cron from phase 1** — before friends' data accumulates.
 
@@ -87,8 +89,8 @@ serde JSON over WebSocket for v1 (simplicity and debuggability); binary framing 
 ## Phases
 
 0. **Spike (throwaway, no polish):** two machines join a voice call through coturn on the VPS; one video tile rendered inside an iced window. Tests both str0m and webrtc crates against real NAT conditions, confirms iced's texture API, and measures client RAM. Outcome decides the WebRTC engine and sets the RAM budget. Spike code is discarded or kept only as reference.
-1. **Text MVP:** accounts, guilds/channels, persistent messages over WebSocket, MySQL schema + migrations, backup cron, nginx TLS deploy, cargo-dist installers for all three OSes. Friends start using it here.
-2. **Voice + screenshare:** join/leave voice channels, PTT + VAD, screenshare track, speaking indicators.
+1. **Text MVP:** accounts, guilds/channels, persistent messages over WebSocket; per-user/per-channel read state in the schema from day one (unread badges — adding it later means migrating live data); FULLTEXT index on `messages` from day one (search UI lands in phase 2); reactions and inline image rendering; desktop notifications while the app runs; MySQL schema + migrations, backup cron, nginx TLS deploy, cargo-dist installers for all three OSes. Friends start using it here. Threads, embeds, and link previews are deferred until after launch.
+2. **Voice + screenshare:** join/leave voice channels, PTT + VAD, screenshare track (video-only first; system audio — WASAPI loopback on Windows, ScreenCaptureKit on macOS, PipeWire monitor on Linux — is a fast follow right after this phase, since an extra track is additive), speaking indicators, message search UI over the phase-1 FULLTEXT index.
 3. **Video:** camera tiles with grid layout in voice channels.
 4. **Public readiness:** invite-only public launch with capacity limits (owner decision) — invite codes gate registration and joining until capacity allows opening up; plus roles/permissions, moderation (kick/ban), rate limiting, attachment caps enforcement, auto-update, anti-abuse basics. Invite management (create/revoke/list) should land early in this phase since it gates the launch itself. Later: SFU, DMs, mobile evaluation.
 
@@ -109,7 +111,7 @@ serde JSON over WebSocket for v1 (simplicity and debuggability); binary framing 
 
 ## Owner decisions (resolved 2026-12-10)
 
-- **Domain:** subdomain of `devcrafthouse.com` behind Cloudflare; owner has a CF API key. Exact subdomain pending the app name. Needed at phase-1 deploy.
-- **App name:** not chosen yet — placeholder branding until the owner decides.
+- **Domain:** `void.devcrafthouse.com` behind Cloudflare; owner has a CF API key. Needed at phase-1 deploy.
+- **App name:** **The Void** (resolved 2026-12-10).
 - **Signing/notarization:** no budget for now; a Mac device is available for builds (universal binaries possible). Consequence: macOS apps ship un-notarized, so Gatekeeper friction on first launch (documented workaround for friends); Windows ships unsigned, so SmartScreen warnings. Acceptable for the invite-only friends phase; revisit costs before an open public release.
 - **Public launch strategy:** invite-only with capacity limits so the platform can scale properly (reflected in phase 4).
