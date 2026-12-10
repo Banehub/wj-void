@@ -1,20 +1,27 @@
+use std::sync::Arc;
+
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json};
-use axum::routing::get;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post};
 use axum::Router;
+
+use crate::auth;
+use crate::ratelimit::RateLimiter;
 
 #[derive(Clone)]
 pub struct AppState {
-    // Read by the auth/rate-limit handlers added in later foundation tasks.
-    #[allow(dead_code)]
     pub config: crate::config::Config,
     pub pool: Option<sqlx::MySqlPool>,
+    pub limiter: Arc<RateLimiter>,
 }
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/api/register", post(register))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
         .with_state(state)
 }
 
@@ -30,18 +37,134 @@ async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
     )
 }
 
+#[derive(serde::Deserialize)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+fn too_many_requests() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(serde_json::json!({ "error": "too many attempts; try again later" })),
+    )
+        .into_response()
+}
+
+fn no_database() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({ "error": "database not configured" })),
+    )
+        .into_response()
+}
+
+/// Rate-limit key is the normalized username. Client IPs arrive via
+/// `CF-Connecting-IP` behind Cloudflare and can be folded into the key later.
+fn over_limit(state: &AppState, username: &str) -> bool {
+    !state
+        .limiter
+        .check(&username.trim().to_ascii_lowercase(), std::time::Instant::now())
+}
+
+async fn register(
+    State(state): State<AppState>,
+    Json(creds): Json<Credentials>,
+) -> Response {
+    if over_limit(&state, &creds.username) {
+        return too_many_requests();
+    }
+    let Some(pool) = &state.pool else {
+        return no_database();
+    };
+    if let Err(err) = auth::create_user(pool, &creds.username, &creds.password).await {
+        return err.into_response();
+    }
+    // Auto-login on successful registration.
+    match auth::login(
+        pool,
+        &creds.username,
+        &creds.password,
+        state.config.session_ttl_days,
+    )
+    .await
+    {
+        Ok((token, user)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "token": token, "user": user })),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn login(State(state): State<AppState>, Json(creds): Json<Credentials>) -> Response {
+    if over_limit(&state, &creds.username) {
+        return too_many_requests();
+    }
+    let Some(pool) = &state.pool else {
+        return no_database();
+    };
+    match auth::login(
+        pool,
+        &creds.username,
+        &creds.password,
+        state.config.session_ttl_days,
+    )
+    .await
+    {
+        Ok((token, user)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "token": token, "user": user })),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    // Auth check first: a request without credentials is unauthorized
+    // regardless of database availability.
+    let Some(token) = bearer_token(&headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "missing bearer token" })),
+        )
+            .into_response();
+    };
+    let Some(pool) = &state.pool else {
+        return no_database();
+    };
+    match auth::logout(pool, &token).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    value
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::Body;
     use http_body_util::BodyExt;
     use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::Duration;
     use tower::ServiceExt;
 
     fn test_state() -> AppState {
         AppState {
             config: crate::config::Config::from_map(&HashMap::new()),
             pool: None,
+            limiter: Arc::new(RateLimiter::new(30, Duration::from_secs(600))),
         }
     }
 
@@ -61,5 +184,36 @@ mod tests {
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("\"ok\""), "got {text}");
         assert!(text.contains("absent"), "got {text}");
+    }
+
+    #[tokio::test]
+    async fn login_without_database_returns_503() {
+        let res = build_router(test_state())
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/api/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"username":"john","password":"hunter2hunter2"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn logout_without_bearer_token_is_unauthorized() {
+        let res = build_router(test_state())
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/api/logout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 }
