@@ -42,3 +42,13 @@ fn starfield_is_opaque_1024_square() {
     let rgba = img.as_rgba8().expect("decodes to RGBA");
     assert!(rgba.pixels().all(|p| p[3] == 255));
 }
+
+#[test]
+fn nebula_is_opaque_1024_square() {
+    let img = decoded("nebula.png");
+    assert_eq!((img.width(), img.height()), (1024, 1024));
+    // Same opaque contract as the starfield: it is a backdrop layer, not an
+    // overlay, so partial alpha would bleed the window fill through.
+    let rgba = img.as_rgba8().expect("decodes to RGBA");
+    assert!(rgba.pixels().all(|p| p[3] == 255));
+}

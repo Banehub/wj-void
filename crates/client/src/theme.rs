@@ -65,7 +65,12 @@ pub fn mark_fonts_registered() {
 /// the system default — the graceful-degradation path, never a panic.
 pub fn display_font() -> Option<iced::Font> {
     if FONTS_REGISTERED.load(Ordering::Relaxed) {
-        Some(iced::Font::with_name("Cinzel Decorative"))
+        // The bundled face is Bold-only; asking for the default Normal weight
+        // makes some font matchers reject the family and fall back to system
+        // sans, so request the weight that actually exists.
+        let mut font = iced::Font::with_name("Cinzel Decorative");
+        font.weight = iced::font::Weight::Bold;
+        Some(font)
     } else {
         None
     }

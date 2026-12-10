@@ -600,7 +600,30 @@ fn main_view<'a>(
     .padding(theme::GAP);
 
     let base = column![
-        container(chips).center_x(Length::Fill).padding(theme::GAP),
+        // Floating glass island: translucent RAIL slab with a faint violet
+        // hairline so the chip row reads as one object over the nebula.
+        container(chips)
+            .center_x(Length::Fill)
+            .padding(theme::GAP * 1.5)
+            .style(|_theme: &iced::Theme| container::Style {
+                background: Some(Background::Color(iced::Color::from_rgba(
+                    theme::RAIL.r,
+                    theme::RAIL.g,
+                    theme::RAIL.b,
+                    0.72,
+                ))),
+                border: Border {
+                    radius: 999.0.into(),
+                    width: 1.0,
+                    color: iced::Color::from_rgba(
+                        theme::ACCENT_BRIGHT.r,
+                        theme::ACCENT_BRIGHT.g,
+                        theme::ACCENT_BRIGHT.b,
+                        0.28,
+                    ),
+                },
+                ..Default::default()
+            }),
         container(
             scrollable(messages)
                 .id(Id::from(MESSAGES_ID))
@@ -635,7 +658,11 @@ fn main_view<'a>(
     )
     .width(Length::Fill)
     .height(Length::Fill);
-    let mut layers: Vec<iced::Element<'a, Message>> = vec![body.into(), corner.into()];
+    // Layer order: nebula veils behind everything (the body widgets are
+    // transparent, so the abyss reads through), then flow, corner curl.
+    let nebula = art::nebula().width(Length::Fill).height(Length::Fill);
+    let mut layers: Vec<iced::Element<'a, Message>> =
+        vec![nebula.into(), body.into(), corner.into()];
     if let Some(step) = tour_step {
         layers.push(tour_overlay(step).into());
     }
@@ -706,7 +733,10 @@ fn drawer_panel<'a>(m: &'a app::MainModel) -> Column<'a, Message> {
                         32.0,
                         m.active_guild == Some(g.id),
                     ),
-                    text(g.name.clone()).color(theme::TEXT).size(14),
+                    text(g.name.clone())
+                        .font_maybe(theme::display_font())
+                        .color(theme::TEXT)
+                        .size(14),
                 ]
                 .spacing(theme::GAP)
                 .align_y(iced::Alignment::Center),

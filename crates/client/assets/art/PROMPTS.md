@@ -17,6 +17,7 @@ Checklist before handing back:
 - [ ] `tentacle_curl.png` — 512×512, transparent background
 - [ ] `eye_open.png` — 512×288, transparent background
 - [ ] `starfield.png` — 1024×1024, opaque `#050507`
+- [x] `nebula.png` — 1024×1024, opaque `#050507` (second "stunning" pass)
 - [ ] Each file > 10 KB and starts with PNG magic bytes `89 50 4E 47`
 - [ ] If your generator only emits square images, produce the eye on a square
       canvas anyway and say so — placement adapts; do not letterbox or pad.
@@ -76,3 +77,14 @@ Checklist before handing back:
 > gradients, no large glows. Stars must wrap seamlessly across the tile edges
 > (a star touching an edge continues on the opposite edge). Mood: the quiet
 > dark behind everything else. No text, letters, watermarks or logos.
+
+## 5. nebula.png (second "stunning" pass — main-screen depth layer)
+
+> Generate a 1024x1024 PNG, OPAQUE, filled edge-to-edge with near-black
+> #050507. Overlay extremely subtle cosmic depth: three or four vast, soft
+> nebula veils in deep violet (#6860bd) and teal (#7dd8c8) at no more than
+> 0.08 alpha each, drifting diagonally across the field like smoke seen
+> through glass; one faint cluster of tiny 1-pixel stars in the upper-right
+> quadrant at 0.3 alpha; everything else pure near-black. No text, letters,
+> watermarks or logos. Mood: the quiet abyss behind a chat interface —
+> barely-there depth, never busy.

@@ -15,3 +15,7 @@ bundled bytes match `tests/art_assets.rs` exactly.
   intended 512x288.
 - `starfield.png` — opaque near-black (#050507) tileable starfield;
   intended 1024x1024.
+- `nebula.png` — opaque near-black (#050507) field with faint violet/teal
+  nebula veils and one faint star cluster; main-screen depth layer added in
+  the second "stunning" visual pass; intended 1024x1024. Generated via the
+  same `codex exec` route (session 01a2620d-23d7-7400-9106-19842bd699e7).
