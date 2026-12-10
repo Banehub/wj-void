@@ -1,9 +1,44 @@
 # Deploying The Void to the VPS
 
-One-time setup runbook for the owner's VPS (Ubuntu/Debian, root or sudo).
-Templates live in `crates/server/deploy/` (server/nginx/coturn) and `deploy/`
-(deploy poller). **Actually running this on the VPS is a separate,
-owner-approved step** — nothing here executes automatically from CI.
+> **Status 2026-12-10: provisioned and live.** The VPS (Cloud.co.za-Web,
+> Ubuntu 24.04) runs the app at **https://void.devcrafthouse.com** behind
+> Cloudflare (proxied A record → 169.239.182.194), TLS via certbot (auto-renews),
+> MySQL database `void` with dedicated user (credentials in
+> `/etc/void/server.env`, mode 600), nightly backups at 03:17 UTC via cron.
+> The repo is **public**, so the box clones/fetches anonymously — no deploy
+> keys or tokens are stored on it.
+
+## For collaborators — how to deploy
+
+That's it:
+
+```sh
+git push origin main:deploy    # or work directly on a deploy branch
+```
+
+Within ~2 minutes the VPS poller (`void-deploy.timer`) sees the new SHA,
+rebuilds `void-server` in place, restarts the service, and polls
+`/healthz` for up to 30 s. Healthy → done; unhealthy → automatic rollback
+to the previous binary. No VPS credentials needed. Watch it happen with:
+
+```sh
+# on the VPS (owner access):
+journalctl -u void-deploy.service -f        # deploy activity
+cat /opt/void/deployed-sha                  # what's running
+curl -s localhost:8790/healthz              # liveness
+```
+
+Client releases (desktop installers) are separate: pushing a version tag
+(`v0.1.0`) triggers the Release workflow, which attaches MSI/zip/tar.xz
+artifacts to a GitHub Release; clients surface an "Update ready" banner
+from `GET /api/version`.
+
+---
+
+One-time setup runbook (already executed on the production box; kept for
+reference and re-provisioning). Templates live in `crates/server/deploy/`
+(server/nginx/coturn) and `deploy/` (deploy poller). Nothing here executes
+automatically from CI — deploys are driven by the VPS-side poller only.
 
 ## Layout on the box
 
