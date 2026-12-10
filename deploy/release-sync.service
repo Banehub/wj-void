@@ -1,0 +1,22 @@
+# One-shot installer mirror: fetches the newest GitHub Release assets into
+# /opt/void/releases/<tag> and flips the /opt/void/downloads symlink. Paired
+# with release-sync.timer. See release-sync.sh for env overrides.
+#
+# Install:
+#   sudo cp release-sync.sh /opt/void/scripts/ && sudo chmod +x /opt/void/scripts/release-sync.sh
+#   sudo cp release-sync.service release-sync.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now release-sync.timer
+
+[Unit]
+Description=The Void — mirror latest GitHub Release installers to /downloads
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/void/scripts/release-sync.sh
+# Optional machine-local settings (e.g. GITHUB_TOKEN once the repo is
+# private). The leading "-" keeps it optional.
+EnvironmentFile=-/etc/void/releases.env
+Nice=10

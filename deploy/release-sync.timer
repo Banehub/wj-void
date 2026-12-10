@@ -1,0 +1,13 @@
+# Checks GitHub for a newer release every 5 minutes. Unauthenticated API
+# usage stays far below the 60 req/h limit (~12/h); with a token in
+# /etc/void/releases.env the limit is 5000/h.
+
+[Unit]
+Description=Check GitHub for new The Void releases every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

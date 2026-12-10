@@ -59,8 +59,10 @@ fn main() -> iced::Result {
         )
         .init();
 
-    let base =
-        std::env::var("VOID_SERVER_URL").unwrap_or_else(|_| "http://localhost:8790".to_string());
+    // Production by default so installed apps just work; developers point
+    // elsewhere with VOID_SERVER_URL (e.g. http://localhost:8790).
+    let base = std::env::var("VOID_SERVER_URL")
+        .unwrap_or_else(|_| "https://void.devcrafthouse.com".to_string());
     let (effect_tx, effect_rx) = mpsc::unbounded_channel::<Effect>();
     let (msg_tx, msg_rx) = mpsc::unbounded_channel::<Msg>();
     *NET_RX.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg_rx);
