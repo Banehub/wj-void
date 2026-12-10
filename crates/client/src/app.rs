@@ -11,6 +11,9 @@ pub struct ChatMessage {
     pub id: i64,
     pub author: UserPublic,
     pub content: String,
+    /// Unix seconds from `created_at`; None when unparseable (then grouping
+    /// must not merge this message with anything).
+    pub sent_at: Option<i64>,
 }
 
 #[derive(Default)]
@@ -316,6 +319,7 @@ fn incoming(app: &mut App, sm: ServerMessage) -> Option<Effect> {
             channel_id,
             author,
             content,
+            created_at,
             client_msg_id,
             ..
         } => {
@@ -328,6 +332,7 @@ fn incoming(app: &mut App, sm: ServerMessage) -> Option<Effect> {
                 id,
                 author,
                 content,
+                sent_at: crate::stamps::parse_created_at(&created_at),
             });
             if m.active_channel == Some(channel_id) {
                 // Being viewed: keep any stale badge at zero.

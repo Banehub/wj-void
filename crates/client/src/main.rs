@@ -1,6 +1,8 @@
 mod app;
+mod grouping;
 mod keystore;
 mod net;
+mod stamps;
 #[allow(dead_code)]
 mod theme;
 mod update;
