@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-discord-replacement-design.md`
 
+**Execution status (2026-12-10):** Tasks 1–4 complete and verified (`cargo test --workspace` green, clippy clean, both binaries smoke-tested); Task 9's push done to the pre-existing origin `Banehub/wj-void`. Tasks 5–8 and 10 remain. Open owner decision: E2EE sequencing (phase-1 core vs immediate phase 1.5) — Tasks 6–7 must not be finalized until answered; Task 5 is unaffected.
+
 ## Global Constraints
 
 - Pure-Rust client rendering only — no webview, no PWA (hard owner constraint).
@@ -356,7 +358,35 @@ git commit -m "chore: packaging pipeline and VPS deploy templates"
 
 - [ ] **Step 1: Create the repository** via GitHub MCP tool `create_repository` — name `the-void`, private (colleagues added explicitly; owner can flip to public later), no auto-init (history exists locally).
 - [ ] **Step 2: Add remote and push** — `git remote add origin https://github.com/<owner>/the-void.git && git push -u main`. If credentials are rejected, stop and ask the owner to authenticate (Git Credential Manager prompt or PAT) — do not work around.
-- [ ] **Step 3: Report** the repo URL to the owner and ask which colleague GitHub usernames should be added as collaborators (via MCP `add_collab` or owner does it in settings).
+- [ ] **Step 3: Report** the repo URL to the owner and ask which colleague GitHub usernames should be added as collaborators (via MCP `add_collab` or owner does it in settings). *(Done 2026-12-10: pushed to pre-existing origin Banehub/wj-void; collaborator usernames still pending from owner.)*
+
+### Task 10: Update & deploy pipeline
+
+Owner requirement (2026-12-10): pushing to a specific branch updates the app on the VPS, and clients show an "update ready" popup/button. Design: spec section "Updates & deployment".
+
+**Files:**
+- Create: `deploy/void-deploy.sh`, `deploy/void-deploy.service`, `deploy/void-deploy.timer`, `crates/server/src/version.rs`, `crates/server/tests/version_endpoint.rs`, `crates/client/src/update.rs`, `docs/deploy.md`
+- Modify: `crates/server/src/app.rs` (route), `crates/server/src/main.rs` (env), `crates/client/src/main.rs` + `app.rs` (check + dialog)
+
+**Interfaces:**
+- Consumes: workspace version (`Cargo.toml [workspace.package].version`), systemd on the VPS, SSH deploy key for GitHub read access.
+- Produces:
+  - `pub struct ReleaseInfo { pub client_version: Option<String>, pub download_url: Option<String> }` with `pub fn parse_release_info(raw: &str) -> Result<ReleaseInfo, String>` (tolerant: missing file → all None; malformed JSON → None fields, logged).
+  - Route `GET /api/version` → `Json<ReleaseInfo>`, read from path in env `VOID_RELEASE_INFO` (default `/opt/void/release-info.json`; absent file → nulls, never an error).
+  - `pub fn update_needed(current: &str, latest: &str) -> bool` — semver compare (add `semver` crate to client); client fetches `/api/version` at startup and hourly; when newer, `Msg::UpdateAvailable { version, download_url }` renders a dialog with an "Update ready" button that opens the URL via the `open` crate.
+  - `deploy/void-deploy.sh`: flock-guarded; `git fetch origin deploy`; compares `origin/deploy` SHA vs recorded deployed SHA (`/opt/void/deployed-sha`); on difference: checkout, `cargo build --release` under `nice -n 10`, copy binary to `/opt/void/void-server.new`, stop service, swap, start, poll `/healthz` for 30 s, restore previous binary + restart on failure, write new deployed-sha and release-info.json. Systemd units run it every 2 min (`OnUnitActiveSec=2min`, `Type=oneshot`).
+
+- [ ] **Step 1: Write failing tests** — server: `parse_release_info` on valid JSON, malformed JSON, empty string; `/api/version` returns nulls when file absent and values when present (point `VOID_RELEASE_INFO` at a temp file). Client: `update_needed("0.1.0","0.2.0") == true`, `("0.2.0","0.1.0") == false`, equal → false.
+
+- [ ] **Step 2: Run tests to verify they fail** — `cargo test --workspace`.
+
+- [ ] **Step 3: Implement** version.rs + route + client update.rs per signatures above; add `semver` and `open` deps to client crate.
+
+- [ ] **Step 4: Verify** — `cargo test --workspace` green; clippy clean.
+
+- [ ] **Step 5: Write deploy assets + docs** — the script and systemd units exactly as specified; `docs/deploy.md` covers one-time VPS setup: install rustup, generate SSH keypair, owner adds public key as repo deploy key, copy units, enable timer. Deploying to the VPS itself is a separate owner-approved step, not part of this task.
+
+- [ ] **Step 6: Commit** — `git add deploy crates docs && git commit -m "feat: branch-triggered VPS deploys and client update notifications"`.
 
 ---
 

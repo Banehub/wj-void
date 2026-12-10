@@ -80,7 +80,12 @@ Cargo workspace with three crates:
 - **Video rendering:** decoded frames uploaded as wgpu textures into iced via its external-texture/custom-widget support (exact API to be confirmed during the spike; this is the riskiest UI piece).
 - **Voice:** Opus encode/decode through the chosen WebRTC engine; push-to-talk plus voice-activity detection; noise suppression deferred.
 - **Concurrency:** tokio runtime for WebSocket and WebRTC tasks, bridged into iced's update loop via commands/subscriptions.
-- **Packaging:** cargo-dist producing Windows (MSI or NSIS), macOS (DMG; notarization requires an Apple Developer account — owner cost/decision before public release), Linux (AppImage + deb). Auto-update deferred to phase 4+.
+- **Packaging:** cargo-dist producing Windows (MSI or NSIS), macOS (DMG; notarization requires an Apple Developer account — owner cost/decision before public release), Linux (AppImage + deb). Update *notifications* ship in phase 1 (below); silent auto-install stays a phase-4+ decision.
+
+### Updates & deployment (owner-requested 2026-12-10)
+
+- **Server updates are branch-triggered and built on the VPS:** pushing to the `deploy` branch updates the production server. A small poller on the VPS (systemd timer, every 2 minutes, `flock`-guarded) fetches origin; when `origin/deploy` is ahead of the deployed SHA it checks out, runs `cargo build --release` under resource caps (nice + systemd MemoryMax so mail services are not disturbed), verifies the new binary boots and `/healthz` passes, swaps binaries atomically keeping the previous one for rollback, and restarts the service (migrations auto-run at boot). No inbound webhook or exposed endpoint is needed; the VPS authenticates to GitHub with an SSH deploy key (read-only) — owner adds the generated public key as a repo deploy key.
+- **Client update notifications:** the deploy script writes `/opt/void/release-info.json` (`{client_version, download_url}`) from the deployed commit's workspace version. The server exposes `GET /api/version`; clients check it at startup and hourly and, when the server version is newer, show an in-app dialog/banner — "Update ready" — with a button that opens the download URL. Notification-only in v1: no silent install (no signing budget); users install the new build themselves.
 
 ### Protocol
 
