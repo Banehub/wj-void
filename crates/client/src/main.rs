@@ -1,4 +1,5 @@
 mod app;
+mod keystore;
 mod net;
 #[allow(dead_code)]
 mod theme;

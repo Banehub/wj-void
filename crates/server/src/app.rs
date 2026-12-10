@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -25,6 +25,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/unread", get(unread))
         .route("/api/version", get(version))
+        .route("/api/members", get(members))
         .route("/ws", get(crate::ws::ws_handler))
         .with_state(state)
 }
@@ -50,6 +51,89 @@ async fn version(State(state): State<AppState>) -> Json<crate::version::ReleaseI
         },
     };
     Json(info)
+}
+
+#[derive(serde::Deserialize)]
+struct ChannelQuery {
+    channel_id: i64,
+}
+
+/// Channel member list with published E2EE public keys, so senders can seal
+/// messages to each recipient. Membership-gated: only users who belong to a
+/// guild containing the channel may query it (prevents using this endpoint
+/// as an oracle for arbitrary channels).
+async fn members(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ChannelQuery>,
+) -> Response {
+    let Some(token) = bearer_token(&headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "missing bearer token" })),
+        )
+            .into_response();
+    };
+    let Some(pool) = &state.pool else {
+        return no_database();
+    };
+    let Some(user) = auth::resolve_session(pool, &token).await else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "invalid or expired session" })),
+        )
+            .into_response();
+    };
+
+    // Membership gate: the channel must sit in one of the requester's guilds.
+    let is_member = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM guild_memberships gm \
+         JOIN channels c ON c.guild_id = gm.guild_id \
+         WHERE c.id = ? AND gm.user_id = ?",
+    )
+    .bind(q.channel_id)
+    .bind(user.id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .is_some();
+    if !is_member {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "not a member of this channel" })),
+        )
+            .into_response();
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct MemberRow {
+        user_id: i64,
+        username: String,
+        public_key: Option<String>,
+    }
+    let rows: Vec<MemberRow> = sqlx::query_as(
+        "SELECT u.id AS user_id, u.username, u.public_key \
+         FROM users u \
+         JOIN guild_memberships gm ON gm.user_id = u.id \
+         JOIN channels c ON c.guild_id = gm.guild_id \
+         WHERE c.id = ? ORDER BY u.id",
+    )
+    .bind(q.channel_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    Json(
+        rows.into_iter()
+            .map(|r| shared::MemberKey {
+                user_id: r.user_id,
+                username: r.username,
+                public_key: r.public_key,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .into_response()
 }
 
 /// Per-channel unread counts for the bearer's memberships. A message counts
@@ -130,6 +214,32 @@ async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
 pub struct Credentials {
     pub username: String,
     pub password: String,
+    /// Optional client-published X25519 public key (base64) for E2EE;
+    /// stored opaquely and served to channel co-members via /api/members.
+    #[serde(default)]
+    pub public_key: Option<String>,
+}
+
+/// Rejects a malformed published key up front, before any account work.
+fn check_public_key(public_key: &Option<String>) -> Result<(), Response> {
+    match public_key {
+        Some(key) => auth::validate_public_key(key).map_err(|err| err.into_response()),
+        None => Ok(()),
+    }
+}
+
+/// Stores the caller's E2EE key after a successful login/register. A storage
+/// failure is logged, not fatal: the next login retries publication.
+async fn store_public_key(state: &AppState, user_id: i64, public_key: &Option<String>) {
+    let Some(key) = public_key else {
+        return;
+    };
+    let Some(pool) = &state.pool else {
+        return;
+    };
+    if let Err(err) = auth::set_public_key(pool, user_id, key).await {
+        tracing::warn!("could not store public_key for user {user_id}: {err:?}");
+    }
 }
 
 fn too_many_requests() -> Response {
@@ -163,6 +273,9 @@ async fn register(
     if over_limit(&state, &creds.username) {
         return too_many_requests();
     }
+    if let Err(response) = check_public_key(&creds.public_key) {
+        return response;
+    }
     let Some(pool) = &state.pool else {
         return no_database();
     };
@@ -178,11 +291,14 @@ async fn register(
     )
     .await
     {
-        Ok((token, user)) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "token": token, "user": user })),
-        )
-            .into_response(),
+        Ok((token, user)) => {
+            store_public_key(&state, user.id, &creds.public_key).await;
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "token": token, "user": user })),
+            )
+                .into_response()
+        }
         Err(err) => err.into_response(),
     }
 }
@@ -190,6 +306,9 @@ async fn register(
 async fn login(State(state): State<AppState>, Json(creds): Json<Credentials>) -> Response {
     if over_limit(&state, &creds.username) {
         return too_many_requests();
+    }
+    if let Err(response) = check_public_key(&creds.public_key) {
+        return response;
     }
     let Some(pool) = &state.pool else {
         return no_database();
@@ -202,11 +321,14 @@ async fn login(State(state): State<AppState>, Json(creds): Json<Credentials>) ->
     )
     .await
     {
-        Ok((token, user)) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "token": token, "user": user })),
-        )
-            .into_response(),
+        Ok((token, user)) => {
+            store_public_key(&state, user.id, &creds.public_key).await;
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "token": token, "user": user })),
+            )
+                .into_response()
+        }
         Err(err) => err.into_response(),
     }
 }

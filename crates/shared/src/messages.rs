@@ -65,6 +65,17 @@ pub struct UserPublic {
     pub avatar_url: Option<String>,
 }
 
+/// One channel member as returned by `GET /api/members`: enough for
+/// senders to seal messages to them. `public_key` is base64 X25519, or
+/// null while the member has not published a key yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberKey {
+    pub user_id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub public_key: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuildInfo {
     pub id: i64,

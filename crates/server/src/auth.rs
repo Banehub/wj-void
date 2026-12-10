@@ -11,6 +11,7 @@ use sqlx::MySqlPool;
 pub enum AuthError {
     InvalidUsername(&'static str),
     InvalidPassword(&'static str),
+    InvalidPublicKey(&'static str),
     UsernameTaken,
     BadCredentials,
     Internal(String),
@@ -21,6 +22,7 @@ impl IntoResponse for AuthError {
         let (status, message) = match &self {
             AuthError::InvalidUsername(m) => (StatusCode::BAD_REQUEST, (*m).to_string()),
             AuthError::InvalidPassword(m) => (StatusCode::BAD_REQUEST, (*m).to_string()),
+            AuthError::InvalidPublicKey(m) => (StatusCode::BAD_REQUEST, (*m).to_string()),
             AuthError::UsernameTaken => (StatusCode::CONFLICT, "username is already taken".into()),
             AuthError::BadCredentials => {
                 (StatusCode::UNAUTHORIZED, "invalid username or password".into())
@@ -89,6 +91,40 @@ pub fn check_password(password: &str) -> Result<(), AuthError> {
             "password must be at least 8 characters",
         ));
     }
+    Ok(())
+}
+
+/// Validates a client-published E2EE key: base64 of exactly 32 bytes
+/// (an X25519 public key). The server stores it opaquely — it is only ever
+/// used by clients to seal messages.
+pub fn validate_public_key(b64: &str) -> Result<(), AuthError> {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    match B64.decode(b64.trim()) {
+        Ok(bytes) if bytes.len() == 32 => Ok(()),
+        // Static message: this path is client-reachable, so nothing that
+        // scales with request volume may be allocated-and-leaked here.
+        Ok(_) => Err(AuthError::InvalidPublicKey(
+            "public_key must decode to exactly 32 bytes",
+        )),
+        Err(_) => Err(AuthError::InvalidPublicKey(
+            "public_key must be valid base64",
+        )),
+    }
+}
+
+/// Records a user's published E2EE public key (idempotent upsert-by-update;
+/// called on every login/register that carries one).
+pub async fn set_public_key(
+    pool: &MySqlPool,
+    user_id: i64,
+    public_key_b64: &str,
+) -> Result<(), AuthError> {
+    sqlx::query("UPDATE users SET public_key = ? WHERE id = ?")
+        .bind(public_key_b64.trim())
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .map_err(map_sqlx)?;
     Ok(())
 }
 

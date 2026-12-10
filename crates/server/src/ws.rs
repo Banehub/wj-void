@@ -225,12 +225,16 @@ async fn handle_client_message(
             content,
             client_msg_id,
         } => {
-            if content.chars().count() > 4000 {
+            // Cap raised from 4000 for E2EE: an envelope map carries one
+            // sealed copy per channel member, so legitimate content is
+            // several times larger than the plaintext it wraps. The WS
+            // frame limit (64 KiB) still bounds absolute size.
+            if content.chars().count() > 16_000 {
                 let _ = socket
                     .send(Message::Text(
                         encode_server(&ServerMessage::Error {
                             code: "MESSAGE_TOO_LONG".into(),
-                            message: "content exceeds 4000 characters".into(),
+                            message: "content exceeds 16000 characters".into(),
                         })
                         .into(),
                     ))
