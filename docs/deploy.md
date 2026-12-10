@@ -1,0 +1,97 @@
+# Deploying The Void to the VPS
+
+One-time setup runbook for the owner's VPS (Ubuntu/Debian, root or sudo).
+Templates live in `crates/server/deploy/` (server/nginx/coturn) and `deploy/`
+(deploy poller). **Actually running this on the VPS is a separate,
+owner-approved step** — nothing here executes automatically from CI.
+
+## Layout on the box
+
+```
+/opt/void/
+├── repo/                 # git clone, tracked on branch `deploy`
+├── void-server           # installed binary (swapped by void-deploy.sh)
+├── void-server.prev      # previous binary (rollback copy)
+├── deployed-sha          # SHA currently considered deployed
+├── release-info.json     # served at GET /api/version (written after healthy deploys)
+└── scripts/void-deploy.sh
+/etc/void/
+├── server.env            # DATABASE_URL etc. for void-server.service
+└── deploy.env            # optional: GIT_SSH_COMMAND, VOID_DOWNLOAD_URL
+```
+
+## One-time setup
+
+1. **Toolchain + database**
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   # MySQL 8.4 via apt or Docker; create database `void` and a user with
+   # privileges on it. Note the credentials for server.env.
+   ```
+
+2. **GitHub deploy key (read access)**
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -f /root/.ssh/void_deploy
+   cat /root/.ssh/void_deploy.pub
+   ```
+
+   The owner adds that public key in GitHub → Settings → Collaborators →
+   **Deploy keys**, tick "Allow read access" (the repo is
+   `Banehub/wj-void`). Then tell git about it:
+
+   ```sh
+   mkdir -p /etc/void
+   echo 'GIT_SSH_COMMAND=ssh -i /root/.ssh/void_deploy -o StrictHostKeyChecking=accept-new' \
+       > /etc/void/deploy.env
+   ```
+
+3. **Clone + units**
+
+   ```sh
+   mkdir -p /opt/void/scripts
+   git clone --branch main git@github.com:Banehub/wj-void.git /opt/void/repo
+   cp crates/server/deploy/void-server.service /etc/systemd/system/
+   cp crates/server/deploy/server.env.example /etc/void/server.env   # edit!
+   cp deploy/void-deploy.sh /opt/void/scripts/ && chmod +x /opt/void/scripts/void-deploy.sh
+   cp deploy/void-deploy.service deploy/void-deploy.timer /etc/systemd/system/
+   systemctl daemon-reload
+   ```
+
+4. **Enable everything**
+
+   ```sh
+   systemctl enable --now void-server        # the app itself
+   systemctl enable --now void-deploy.timer  # polls origin/deploy every 2 min
+   ```
+
+5. **Reverse proxy + backups** — see `crates/server/deploy/nginx-vhost.conf.example`
+   (run `certbot --nginx -d void.devcrafthouse.com` afterwards) and schedule
+   `scripts/backup-mysql.sh` nightly via cron.
+
+## The deploy flow
+
+1. Push commits to the **`deploy`** branch: `git push origin deploy`.
+2. Within ~2 minutes `void-deploy.timer` fires; `void-deploy.sh` compares
+   `origin/deploy`'s SHA against `/opt/void/deployed-sha` and, on a change:
+   rebuilds (`nice -n 10 cargo build --release -p void-server`), stages the
+   binary, restarts the service, and polls `/healthz` for up to 30 s.
+3. Healthy → the new SHA is recorded and `release-info.json` is written with
+   the workspace version + download URL. Unhealthy → the previous binary is
+   restored and the service restarted automatically.
+4. Clients poll `GET /api/version` at startup and hourly; when their version
+   is older they show an "Update ready" banner with a Download button that
+   opens the release page. (Notification-only in v1 — artifacts are unsigned,
+   so users install the new build themselves.)
+
+A `flock` guard prevents overlapping deploys if a build outlives the timer
+interval.
+
+## Notes
+
+- Cloudflare's free tier proxies HTTP/WebSocket only — coturn (voice) needs a
+  DNS-only record; see `crates/server/deploy/coturn.example.conf`.
+- First client release: tag `v0.1.0` on GitHub; the Release workflow attaches
+  MSI/zip/tar.xz artifacts. Point `VOID_DOWNLOAD_URL` (in `/etc/void/deploy.env`)
+  at wherever you want clients sent.

@@ -63,10 +63,19 @@ impl Default for Screen {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub download_url: Option<String>,
+}
+
 #[derive(Default)]
 pub struct App {
     pub screen: Screen,
     pub status: Option<String>,
+    /// Set when the server reports a newer client; drives the "Update ready"
+    /// banner. Cleared by [`Msg::DismissUpdate`].
+    pub update: Option<UpdateInfo>,
 }
 
 impl App {
@@ -107,6 +116,9 @@ pub enum Msg {
     UnreadCounts(HashMap<i64, u32>),
     ComposerSubmitted(String),
     WsGone(String),
+    UpdateAvailable { version: String, download_url: Option<String> },
+    DismissUpdate,
+    OpenUpdateUrl,
 }
 
 #[derive(Debug, Clone)]
@@ -116,6 +128,9 @@ pub enum Effect {
     WsConnect { token: String },
     WsSend(ClientMessage),
     HttpUnread,
+    /// Hand the URL to the OS (open in default browser); the runtime does it
+    /// on a blocking thread via the `open` crate.
+    OpenUrl(String),
 }
 
 /// Pure transition: mutate `app` per `msg`, returning the effect (if any)
@@ -234,6 +249,19 @@ pub fn update(app: &mut App, msg: Msg) -> Option<Effect> {
             app.status = Some(reason);
             None
         }
+        Msg::UpdateAvailable { version, download_url } => {
+            app.update = Some(UpdateInfo { version, download_url });
+            None
+        }
+        Msg::DismissUpdate => {
+            app.update = None;
+            None
+        }
+        Msg::OpenUpdateUrl => app
+            .update
+            .as_ref()
+            .and_then(|u| u.download_url.clone())
+            .map(Effect::OpenUrl),
     }
 }
 
@@ -544,5 +572,43 @@ mod tests {
         update(&mut app, Msg::WsGone("connection lost — reconnecting".into()));
         assert_eq!(app.status.as_deref(), Some("connection lost — reconnecting"));
         assert!(app.main().is_some());
+    }
+
+    #[test]
+    fn update_available_sets_banner_dismiss_clears_it() {
+        let mut app = App::default();
+        assert!(update(
+            &mut app,
+            Msg::UpdateAvailable {
+                version: "0.2.0".into(),
+                download_url: Some("https://example.com/dl".into()),
+            }
+        )
+        .is_none());
+        assert_eq!(
+            app.update.as_ref().map(|u| u.version.as_str()),
+            Some("0.2.0")
+        );
+        update(&mut app, Msg::DismissUpdate);
+        assert!(app.update.is_none(), "dismiss hides the banner");
+    }
+
+    #[test]
+    fn open_update_url_effect_carries_the_download_url() {
+        let mut app = App::default();
+        update(
+            &mut app,
+            Msg::UpdateAvailable {
+                version: "0.2.0".into(),
+                download_url: Some("https://example.com/dl".into()),
+            },
+        );
+        match update(&mut app, Msg::OpenUpdateUrl) {
+            Some(Effect::OpenUrl(url)) => assert_eq!(url, "https://example.com/dl"),
+            other => panic!("expected OpenUrl effect, got {other:?}"),
+        }
+        // Dismissing first means there is nothing left to open.
+        update(&mut app, Msg::DismissUpdate);
+        assert!(update(&mut app, Msg::OpenUpdateUrl).is_none());
     }
 }

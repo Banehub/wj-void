@@ -24,8 +24,32 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/unread", get(unread))
+        .route("/api/version", get(version))
         .route("/ws", get(crate::ws::ws_handler))
         .with_state(state)
+}
+
+/// Latest client release info, read tolerantly from disk: an absent or
+/// malformed file yields nulls, never an error response.
+async fn version(State(state): State<AppState>) -> Json<crate::version::ReleaseInfo> {
+    let info = match tokio::fs::read_to_string(&state.config.release_info_path).await {
+        Err(err) => {
+            // Absent before the first deploy is normal.
+            tracing::debug!("release info unreadable ({}); serving nulls", err);
+            crate::version::ReleaseInfo::default()
+        }
+        Ok(raw) => match crate::version::parse_release_info(&raw) {
+            Ok(info) => info,
+            Err(reason) => {
+                tracing::warn!(
+                    "malformed release info at {}: {reason}; serving nulls",
+                    state.config.release_info_path
+                );
+                crate::version::ReleaseInfo::default()
+            }
+        },
+    };
+    Json(info)
 }
 
 /// Per-channel unread counts for the bearer's memberships. A message counts

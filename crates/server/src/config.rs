@@ -8,6 +8,9 @@ pub struct Config {
     pub rate_limit_max: u32,
     /// Server-to-client ping interval; overridable for tests.
     pub heartbeat_secs: u64,
+    /// JSON file served (tolerantly) at `GET /api/version`; written by the
+    /// VPS deploy script. Absent file → nulls, never an error.
+    pub release_info_path: String,
 }
 
 impl Config {
@@ -29,6 +32,9 @@ impl Config {
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|v| *v > 0)
                 .unwrap_or(shared::HEARTBEAT_INTERVAL_SECS),
+            release_info_path: get("VOID_RELEASE_INFO")
+                .map(str::to_string)
+                .unwrap_or_else(|| "/opt/void/release-info.json".to_string()),
         }
     }
 

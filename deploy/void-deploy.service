@@ -1,0 +1,22 @@
+# One-shot deploy poller: compares origin/deploy against the recorded SHA and
+# redeploys void-server when they differ. Paired with void-deploy.timer.
+#
+# Install:
+#   sudo cp void-deploy.sh /opt/void/scripts/ && sudo chmod +x /opt/void/scripts/void-deploy.sh
+#   sudo cp void-deploy.service void-deploy.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now void-deploy.timer
+
+[Unit]
+Description=The Void — poll origin/deploy and redeploy on change
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/void/scripts/void-deploy.sh
+# Optional machine-local overrides (e.g. GIT_SSH_COMMAND pointing at the
+# deploy key, custom download URL). The leading "-" keeps it optional.
+EnvironmentFile=-/etc/void/deploy.env
+# Keep the rebuild polite about CPU while users are chatting.
+Nice=10

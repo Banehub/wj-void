@@ -75,6 +75,9 @@ pub async fn run(
                     fetch_unread(client.clone(), &base_url, &token, msg_tx.clone()).await;
                 }
             }
+            // Handled by the GUI runtime (opens the OS browser); nothing to
+            // do on the net side.
+            Effect::OpenUrl(_) => {}
         }
     }
 }

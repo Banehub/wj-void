@@ -2,6 +2,7 @@ mod app;
 mod net;
 #[allow(dead_code)]
 mod theme;
+mod update;
 
 use std::sync::{Mutex, OnceLock};
 
@@ -69,7 +70,8 @@ fn main() -> iced::Result {
 
     // The net bridge lives on a tokio runtime kept alive for the process.
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    rt.spawn(net::run(effect_rx, msg_tx, base));
+    rt.spawn(net::run(effect_rx, msg_tx.clone(), base.clone()));
+    rt.spawn(update::ticker(base, msg_tx));
     std::mem::forget(rt);
 
     iced::application(Void::default, update, view)
@@ -158,8 +160,20 @@ fn update(state: &mut Void, message: Message) -> Task<Message> {
 }
 
 fn dispatch_effect(effect: Effect) {
-    if let Some(tx) = EFFECT_TX.get() {
-        let _ = tx.send(effect);
+    match effect {
+        Effect::OpenUrl(url) => {
+            // `open` blocks on some platforms; keep it off the UI thread.
+            std::thread::spawn(move || {
+                if let Err(err) = open::that(&url) {
+                    tracing::warn!("could not open {url}: {err}");
+                }
+            });
+        }
+        other => {
+            if let Some(tx) = EFFECT_TX.get() {
+                let _ = tx.send(other);
+            }
+        }
     }
 }
 
@@ -172,9 +186,38 @@ fn view(state: &Void) -> Column<'_, Message> {
         Some(s) => text(s.clone()).size(12),
         None => text("").size(12),
     };
-    column![body, status]
+    let banner = state.app.update.as_ref().map(update_banner);
+    let mut col = column![]
         .spacing(theme::GAP / 2.0)
-        .height(Length::Fill)
+        .height(Length::Fill);
+    if let Some(banner) = banner {
+        col = col.push(banner);
+    }
+    col.push(body).push(status)
+}
+
+/// "Update ready" strip shown whenever the server reports a newer client.
+fn update_banner(info: &app::UpdateInfo) -> iced::widget::Container<'_, Message> {
+    let mut row = row![text(format!(
+        "Update ready: v{} is available.",
+        info.version
+    ))
+    .size(13)];
+    if info.download_url.is_some() {
+        row = row.push(
+            button("Download")
+                .on_press(Message::Net(Msg::OpenUpdateUrl))
+                .padding(theme::GAP / 2.0),
+        );
+    }
+    row = row.push(
+        button("Later")
+            .on_press(Message::Net(Msg::DismissUpdate))
+            .padding(theme::GAP / 2.0),
+    );
+    container(row.spacing(theme::GAP))
+        .style(panel_style(theme::ACCENT))
+        .padding(theme::GAP)
 }
 
 fn login_view(m: &app::LoginModel) -> Column<'_, Message> {
@@ -272,8 +315,8 @@ fn main_view(m: &app::MainModel) -> Column<'_, Message> {
 
     column![
         row![
-            container(rail).style(sidebar_style),
-            container(channels).style(sidebar_style),
+            container(rail).style(panel_style(theme::SIDEBAR)),
+            container(channels).style(panel_style(theme::SIDEBAR)),
             column![
                 text(header_name).size(16),
                 scrollable(messages)
@@ -287,11 +330,11 @@ fn main_view(m: &app::MainModel) -> Column<'_, Message> {
     ]
 }
 
-/// Sidebar backdrop: `Container` has no `.color()` in iced 0.14 — the
+/// Flat panel backdrop: `Container` has no `.color()` in iced 0.14 — the
 /// background goes through its style closure instead.
-fn sidebar_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(theme::SIDEBAR)),
+fn panel_style(color: iced::Color) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_theme: &iced::Theme| container::Style {
+        background: Some(Background::Color(color)),
         ..Default::default()
     }
 }
