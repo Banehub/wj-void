@@ -8,7 +8,7 @@ use shared::IdentityKey;
 
 /// Platform config directory: `%APPDATA%\the-void` on Windows,
 /// `$XDG_CONFIG_HOME/the-void` (or `~/.config/the-void`) elsewhere.
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))]

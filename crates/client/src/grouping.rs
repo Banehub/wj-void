@@ -19,7 +19,10 @@ pub fn group_messages(msgs: &[ChatMessage]) -> Vec<MessageGroup<'_>> {
     const GROUP_WINDOW_SECS: i64 = 300;
     let mut out: Vec<MessageGroup<'_>> = Vec::new();
     for m in msgs {
-        let prev_ts = out.last().and_then(|g| g.items.last()).and_then(|p| p.sent_at);
+        let prev_ts = out
+            .last()
+            .and_then(|g| g.items.last())
+            .and_then(|p| p.sent_at);
         let merge = match (prev_ts, m.sent_at) {
             (Some(p), Some(t)) => {
                 out.last().is_some_and(|g| g.author_id == m.author.id)
@@ -63,7 +66,10 @@ mod tests {
     }
 
     fn shape(groups: &[MessageGroup<'_>]) -> Vec<(i64, usize)> {
-        groups.iter().map(|g| (g.author_id, g.items.len())).collect()
+        groups
+            .iter()
+            .map(|g| (g.author_id, g.items.len()))
+            .collect()
     }
 
     #[test]
@@ -83,7 +89,10 @@ mod tests {
 
     #[test]
     fn different_authors_never_merge() {
-        let msgs = vec![msg(1, 7, "nyx", Some(1000)), msg(2, 8, "orphan", Some(1000))];
+        let msgs = vec![
+            msg(1, 7, "nyx", Some(1000)),
+            msg(2, 8, "orphan", Some(1000)),
+        ];
         assert_eq!(shape(&group_messages(&msgs)), vec![(7, 1), (8, 1)]);
     }
 

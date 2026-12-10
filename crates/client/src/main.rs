@@ -1,10 +1,14 @@
 mod app;
+// Consumed by the Abyss message column in Task 6; unused until then.
+#[allow(dead_code)]
 mod grouping;
 mod keystore;
 mod net;
 mod stamps;
 #[allow(dead_code)]
 mod theme;
+#[allow(dead_code)]
+mod ui_state;
 mod update;
 
 use std::sync::{Mutex, OnceLock};
